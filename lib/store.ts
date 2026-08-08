@@ -707,17 +707,24 @@ export const useFlowStore = create<FlowState>()(
 }),
     {
       // [H2] 只剥离 running 期间的瞬态(progress),保留 done/error 等真实状态
-      partialize: (state) => ({
-        nodes: state.nodes.map((n) => {
-          const d = n.data as { status?: string; progress?: number };
-          if (d.status === 'running') {
+      // [H3-fix] 无 running 节点时必须复用 state.nodes 原数组引用:
+      // 此前无条件 .map 生成新数组,引用判等永远 false → saveStatus 等与节点无关的 set
+      // 也全量入栈(每次击键产生 2 条历史),且 undo 时被自身 scheduleAutoSave 的
+      // saveStatus 入栈瞬间中和 + futureStates 被清空 → 撤销/重做表现为完全失效
+      partialize: (state) => {
+        const hasRunning = state.nodes.some((n) => (n.data as { status?: string }).status === 'running');
+        if (!hasRunning) return { nodes: state.nodes, edges: state.edges };
+        return {
+          nodes: state.nodes.map((n) => {
+            const d = n.data as { status?: string; progress?: number };
             // running 期间不入栈(避免 pollVideo 进度变化污染历史)
-            return { ...n, data: { ...n.data, status: 'idle', progress: undefined } };
-          }
-          return n;
-        }),
-        edges: state.edges,
-      }),
+            return d.status === 'running'
+              ? { ...n, data: { ...n.data, status: 'idle' as const, progress: undefined } }
+              : n;
+          }),
+          edges: state.edges,
+        };
+      },
       limit: 50,
       // [H3] 引用比较替代 JSON.stringify:applyNodeChanges/updateNodeData 都返回新数组
       // 只有 nodes/edges 引用变了才算新状态,避免每次按键全量序列化
@@ -746,8 +753,17 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
   const cancel = () => { cancelled = true; };
   runningControllers.set(id, cancel);
 
+  // [H2] 运行期间暂停 undo 历史跟踪:进度轮询/状态变更不入栈
+  // (此前靠 partialize 剥离 running 瞬态,但 .map 破坏引用判等,进度 tick 照样全量入栈,
+  //  一次视频轮询就能把编辑历史挤出 limit,undo 表现为"撤不动")
+  useFlowStore.temporal.getState().pause();
+
   // 清理函数:无论正常/异常都移除控制器
-  const cleanup = () => runningControllers.delete(id);
+  const cleanup = () => {
+    runningControllers.delete(id);
+    // 所有运行结束后恢复历史跟踪(并发运行以最后一个结束为准)
+    if (runningControllers.size === 0) useFlowStore.temporal.getState().resume();
+  };
 
   updateNodeData(id, { status: 'running', error: undefined });
   try {
@@ -802,7 +818,7 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
       }
 
       // autoText 在 resolveMentions 之后拼接,确保不被 mention 正则扫描
-      let prompt = [autoText, resolvedRaw].filter(Boolean).join(' ');
+      const prompt = [autoText, resolvedRaw].filter(Boolean).join(' ');
       if (!prompt) throw new Error(t('error.missingPrompt'));
 
       const size = d.size || settings.defaultImageSize;
@@ -850,7 +866,7 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
       }
 
       // autoText 在 resolveMentions 之后拼接,确保不被 mention 正则扫描
-      let prompt = [autoText, resolvedRaw].filter(Boolean).join(' ').trim();
+      const prompt = [autoText, resolvedRaw].filter(Boolean).join(' ').trim();
       if (!prompt) throw new Error(t('error.missingPrompt'));
 
       let createBody: Record<string, unknown>;
@@ -1042,3 +1058,4 @@ export function topologicalSort(nodes: Node[], edges: Edge[]): Node[] {
 }
 
 export { getUpstreamNodes };
+

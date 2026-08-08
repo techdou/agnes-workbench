@@ -7,6 +7,7 @@ import { useState, useRef, useCallback, useMemo } from 'react';
 import { useFlowStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 import { NODE_SIGIL } from '@/lib/node-metadata';
+import { useDraftValue } from '@/lib/useDraftValue';
 
 interface NodeMentionInputProps {
   nodeId: string;          // 当前节点 id(用于查上游)
@@ -22,7 +23,9 @@ export function NodeMentionInput({ nodeId, value, onChange, placeholder, rows = 
   const nodes = useFlowStore((s) => s.nodes);
   const edges = useFlowStore((s) => s.edges);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const composingRef = useRef(false); // IME 组字期标记:组字时不灌回 store,避免打断输入法
+  const composingRef = useRef(false); // IME 组字期标记:只用于跳过 @ 检测(文本本身照常同步)
+  // 本地草稿态受控:修 IME 拼音灌入 / 删除键光标跳走 / Ctrl+Z 失效(详见 useDraftValue)
+  const [draft, change] = useDraftValue(value, onChange);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionStart, setMentionStart] = useState(-1);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -66,11 +69,11 @@ export function NodeMentionInput({ nodeId, value, onChange, placeholder, rows = 
     const textarea = textareaRef.current;
     if (!textarea) return;
     const cursor = textarea.selectionStart;
-    const before = value.slice(0, mentionStart);
-    const after = value.slice(cursor);
+    const before = draft.slice(0, mentionStart);
+    const after = draft.slice(cursor);
     const insertion = `{@${sourceId}}`;
     const newValue = before + insertion + after;
-    onChange(newValue);
+    change(newValue);
     setMentionOpen(false);
     // 光标移到插入内容后面
     requestAnimationFrame(() => {
@@ -98,26 +101,27 @@ export function NodeMentionInput({ nodeId, value, onChange, placeholder, rows = 
   }
 
   function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
-    // IME 组字期跳过:不灌回 store,不检测 @,避免打断输入法组字会话
-    if (composingRef.current) return;
     const newValue = e.target.value;
-    onChange(newValue);
+    // 组字期也照常同步草稿+store:保持受控不变式(props==DOM),
+    // 否则 React 的受控恢复机制会用旧 props 回灌 DOM,掐断组字会话(拼音字母被提交)
+    change(newValue);
+    // 组字期只跳过 @ 检测(拼音字母可能误命中 @ 过滤)
+    if (composingRef.current) return;
     detectMention(newValue, e.target.selectionStart);
   }
 
-  // IME 组字开始/结束:标记组字期,结束时 flush 最终值 + 重跑 @ 检测
+  // IME 组字开始/结束:组字文本已在 input 事件中同步,结束后只需补检 @
   function handleCompositionEnd(e: React.CompositionEvent<HTMLTextAreaElement>) {
     composingRef.current = false;
     const ta = e.target as HTMLTextAreaElement;
-    onChange(ta.value); // flush 组字完成的最终文本
     detectMention(ta.value, ta.selectionStart); // 组字结束后补检 @
   }
 
   // 过滤上游节点(基于 @ 后输入的文字,不读 ref 避免并发渲染问题)
   const filteredUpstream = useMemo(() => {
     if (!mentionOpen) return [];
-    // handleChange 每次输入后,@ 后的文字就是 mentionStart+1 到 value 末尾
-    const textAfterAt = value.slice(mentionStart + 1);
+    // handleChange 每次输入后,@ 后的文字就是 mentionStart+1 到 draft 末尾
+    const textAfterAt = draft.slice(mentionStart + 1);
     if (!textAfterAt) return upstreamNodes;
     const q = textAfterAt.toLowerCase();
     return upstreamNodes.filter((n) => {
@@ -126,7 +130,7 @@ export function NodeMentionInput({ nodeId, value, onChange, placeholder, rows = 
              typeName.includes(q) ||
              n.id.includes(textAfterAt);
     });
-  }, [mentionOpen, mentionStart, value, upstreamNodes, t]);
+  }, [mentionOpen, mentionStart, draft, upstreamNodes, t]);
 
   return (
     <div className="relative">
@@ -137,7 +141,7 @@ export function NodeMentionInput({ nodeId, value, onChange, placeholder, rows = 
       )}
       <textarea
         ref={textareaRef}
-        value={value}
+        value={draft}
         onChange={handleChange}
         onCompositionStart={() => { composingRef.current = true; }}
         onCompositionEnd={handleCompositionEnd}

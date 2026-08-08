@@ -6,7 +6,7 @@
 [![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org)
 [![React Flow](https://img.shields.io/badge/@xyflow/react-12-blue)](https://reactflow.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)](https://www.typescriptlang.org/)
-[![Vitest](https://img.shields.io/badge/Tests-70%20passed-brightgreen)](lib/__tests__/)
+[![Vitest](https://img.shields.io/badge/Tests-72%20passed-brightgreen)](lib/__tests__/)
 [![CI](https://github.com/techdou/agnes-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/techdou/agnes-workbench/actions/workflows/ci.yml)
 
 通过拖拽节点、连线编排,一句话驱动 Agnes 的文本、图片、视频全模态生成能力。支持项目管理、工作流导入导出、多图参考融合、结构化 prompt 扩写(英文/中文输出可选)、★ 全局画廊收藏、移动端触屏适配、撤销/重做、中英双语。
@@ -191,7 +191,7 @@ npm run dev
 | i18n | 自建轻量方案 | 中英双语,零依赖 |
 | 字体 | Fraunces + JetBrains Mono | 衬线 + 等宽,本地化 |
 | API | Agnes AI | OpenAI 兼容协议 |
-| 测试 | Vitest | 70 个单测(7 个测试文件) |
+| 测试 | Vitest | 72 个单测(8 个测试文件) |
 
 **零 Python 依赖,全 TypeScript。**
 
@@ -250,7 +250,7 @@ agnes-workbench/
 │   ├── workflow.ts                   # 拓扑排序 + 上游输出收集
 │   ├── workflow-io.ts                # 导入导出
 │   ├── templates.ts                  # 工作流模板
-│   └── __tests__/                    # 单元测试(70 个)
+│   └── __tests__/                    # 单元测试(72 个)
 └── public/                           # 静态资源(截图)
 ```
 
@@ -325,7 +325,7 @@ multi-user 分支需要额外的环境变量(`DATABASE_URL` / `AUTH_SECRET` / `E
 ## 🧪 测试
 
 ```bash
-npm test          # 跑全部 70 个单测
+npm test          # 跑全部 72 个单测
 npm run lint      # ESLint(0 error)
 npx tsc --noEmit  # 类型检查(0 error)
 ```
