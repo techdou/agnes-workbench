@@ -71,6 +71,15 @@ export function VideoNodeBase({ id, data, config }: VideoNodeBaseProps) {
         onChange={(p) => update(id, p)}
       />
       <VideoProgress progress={data.progress} status={data.status} />
+      {/* [F8] 视频 RPM 队列倒计时:多视频排队时告知"为什么还没开始" */}
+      {data.status === 'running' && data.slotWaitSec != null && data.slotWaitSec > 0 && (
+        <p
+          className="mt-1 text-center font-mono text-[9px] tracking-wider flicker"
+          style={{ color: 'var(--c-amber)' }}
+        >
+          ⏳ {t('node.slotWait', { sec: data.slotWaitSec })}
+        </p>
+      )}
       {data.cachedUrl && (
         <>
           <video

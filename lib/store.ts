@@ -17,7 +17,7 @@ import {
   type OnEdgesChange,
   type OnNodesChange,
 } from '@xyflow/react';
-import { getUpstreamNodes, collectUpstreamOutputs, wouldCreateCycle, CYCLE_ERROR, VIDEO_NODE_TYPES } from './workflow';
+import { getUpstreamNodes, collectUpstreamOutputs, wouldCreateCycle, topologicalLayers, CYCLE_ERROR, VIDEO_NODE_TYPES } from './workflow';
 import { toast } from './useToast';
 import { t } from './i18n';
 import {
@@ -358,7 +358,11 @@ const VIDEO_MIN_INTERVAL_MS = 65000;
 let lastVideoCreateAt = 0;
 let videoSlotChain: Promise<void> = Promise.resolve();
 
-function ensureVideoSlot(isCancelled?: () => boolean): Promise<void> {
+function ensureVideoSlot(
+  isCancelled?: () => boolean,
+  // [F8] 等待期间回调剩余毫秒数(给节点 UI 显示 RPM 队列倒计时),归零/拿到槽位时以 0 收尾
+  onWait?: (remainMs: number) => void
+): Promise<void> {
   const run = async () => {
     const wait = VIDEO_MIN_INTERVAL_MS - (Date.now() - lastVideoCreateAt);
     if (wait > 0) {
@@ -366,13 +370,29 @@ function ensureVideoSlot(isCancelled?: () => boolean): Promise<void> {
       while (Date.now() < deadline) {
         // 取消:放弃槽位直接返回(未记 lastVideoCreateAt,不影响后续预约者)
         if (isCancelled?.()) return;
+        onWait?.(deadline - Date.now());
         await new Promise((r) => setTimeout(r, Math.min(200, deadline - Date.now())));
       }
     }
+    onWait?.(0);
     lastVideoCreateAt = Date.now();
   };
   videoSlotChain = videoSlotChain.then(run, run);
   return videoSlotChain;
+}
+
+// [F2] 简易并发信号量:最多 limit 个任务同时执行(worker 池模式)
+// 给 runAll 同层节点并发调度用——图片 API 无严格 RPM,但并发无上限会
+// 叠加批量生图(count×节点数)把连接数和内存顶爆
+async function runWithConcurrency(tasks: (() => Promise<void>)[], limit: number): Promise<void> {
+  let i = 0;
+  const worker = async () => {
+    while (i < tasks.length) {
+      const idx = i++;
+      await tasks[idx]();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
 }
 
 // ---------- Store ----------
@@ -573,23 +593,26 @@ export const useFlowStore = create<FlowState>()(
     return p.finally(() => runningPromises.delete(id));
   },
 
-  // [C1] 全图运行。视频 RPM 限流统一由 ensureVideoSlot 闸门保证(见模块级定义),
-  // 所有路径(runAll/多选/手动)共享,此处不再单独 sleep。
+  // [C1+F2] 全图运行:分层拓扑并行调度。
+  // 同层节点互不依赖,图片类并发跑(上限 3);视频类由 ensureVideoSlot 统一闸门
+  // 自然串行(65s/个),不额外等待。层间等待所有节点 settle(error 不阻塞下一层,
+  // 下游运行时自己报"上游无输出")。
+  // [BugFix] 层内直跑 executeNode 而非 runNode:调度器已保证上游先行,
+  // runNode 的联动重跑会让同层多个下游并发重启同一 error 上游(并发冲突)。
   runAll: async () => {
     const { nodes, edges } = get();
-    // 全图拓扑排序:反复取入度为0的
-    // [BugFix] 环检测错误放 toast,此前 throw 在开头 toast 之前 → 整轮静默中止
-    let sorted;
+    // 分层拓扑(含环检测,错误放 toast —— 此前 throw 在开头 toast 之前整轮静默中止)
+    let layers;
     try {
-      sorted = topologicalSort(nodes, edges);
+      layers = topologicalLayers(nodes, edges);
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
       toast(raw === CYCLE_ERROR ? t('error.cycle') : raw, 'error');
       return;
     }
-    // 统计视频节点个数,只在 >1 个时才提示限流
-    const videoCount = sorted.filter((n) => VIDEO_NODE_TYPES.has(n.type || '')).length;
-    toast(t('toast.runningAll', { count: sorted.length }), 'info');
+    const flat = layers.flat();
+    const videoCount = flat.filter((n) => VIDEO_NODE_TYPES.has(n.type || '')).length;
+    toast(t('toast.runningAll', { count: flat.length }), 'info');
     if (videoCount > 1) {
       toast(t('toast.videoRateLimit', { interval: Math.round(VIDEO_MIN_INTERVAL_MS / 1000) }), 'info');
     }
@@ -597,14 +620,16 @@ export const useFlowStore = create<FlowState>()(
     // [BugFix] token 机制:每轮 runAll 拿唯一 token,
     // 新一轮 runAll 或 cancelRunAll 会递增 token,旧循环检测到不匹配自动退出
     const myToken = ++runAllToken;
+    const IMAGE_NODE_CONCURRENCY = 3;
 
-    for (const n of sorted) {
+    for (const layer of layers) {
       if (myToken !== runAllToken) break;
-      const d = n.data as { status?: string };
-      if (d.status === 'done') continue;
-      // 视频间隔等待在 executeNode 的 ensureVideoSlot 里(可被取消),
-      // 取消时节点 cancelled → 循环下一轮 token 检查退出
-      await get().runNode(n.id);
+      const todo = layer.filter((n) => (n.data as { status?: string }).status !== 'done');
+      // 层内并发:视频节点排队进闸门,图片节点受信号量限制
+      await runWithConcurrency(
+        todo.map((n) => () => executeNode(n.id)),
+        IMAGE_NODE_CONCURRENCY
+      );
     }
     if (myToken === runAllToken) toast(t('toast.allComplete'), 'success');
   },
@@ -972,6 +997,7 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
         width?: number; height?: number;
         seed?: number; negativePrompt?: string;      // [F4]
         videoId?: string; resultUrl?: string;        // [F3] 断点恢复用
+        slotWaitSec?: number;                        // [F8] RPM 队列倒计时(瞬态)
       };
       // 自动拼接:未被 @ 引用的上游文本 + 用户手输 prompt(而非二选一丢弃)
       const rawPrompt = d.prompt || '';
@@ -1050,7 +1076,11 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
 
       if (!videoId) {
         // [C1+F2] 视频 RPM 统一闸门:所有创建路径共享 65s 间隔(可被取消中断等待)
-        await ensureVideoSlot(() => cancelled);
+        // [F8] 等待期间把剩余秒数写进节点(VideoNodeBase 显示倒计时),拿到槽位归零
+        await ensureVideoSlot(
+          () => cancelled,
+          (remain) => updateNodeData(id, { slotWaitSec: remain > 0 ? Math.ceil(remain / 1000) : undefined })
+        );
         if (cancelled) return;
         const created = await callVideoCreate(createBody, signal);
         if (cancelled) return;

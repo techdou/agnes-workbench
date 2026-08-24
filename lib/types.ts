@@ -75,6 +75,7 @@ export interface VideoNodeData extends BaseNodeData {
   cachedUrl?: string;
   progress?: number;
   videoId?: string;
+  slotWaitSec?: number; // [F8] RPM 队列等待倒计时秒数(运行中瞬态,不参与序列化语义)
 }
 
 // 向后兼容的别名(外部 import 可能用旧名)

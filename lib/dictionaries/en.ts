@@ -101,6 +101,7 @@ const en = {
   'node.count': 'Count',
   'node.batchResults': 'Batch results · tap to set main',
   'node.pickMain': 'Set as main image',
+  'node.slotWait': 'Video starts in {sec}s (RPM spacing)',
 
   // Video params (VideoParams)
   'vp.frames': 'Frames · 8n+1',

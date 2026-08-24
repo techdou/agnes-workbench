@@ -101,6 +101,7 @@ const zh = {
   'node.count': '张数',
   'node.batchResults': '本批结果 · 点选主图',
   'node.pickMain': '设为主图',
+  'node.slotWait': '视频队列 {sec}s 后启动(避免 RPM 限流)',
 
   // 视频参数区(VideoParams)
   'vp.frames': '帧数 · 8n+1',
