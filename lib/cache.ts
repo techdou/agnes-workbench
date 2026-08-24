@@ -9,6 +9,9 @@
 //   - manifest 写锁:串行化 manifest 读写,防止并发覆盖丢数据
 
 import fs from 'fs/promises';
+import { createWriteStream } from 'fs';
+import { Readable, Transform } from 'stream';
+import { pipeline } from 'stream/promises';
 import path from 'path';
 import dns from 'dns';
 
@@ -19,6 +22,10 @@ const MANIFEST_PATH = path.join(LIBRARY_DIR, 'manifest.json');
 
 // 单文件最大 200MB(视频可能较大),超过拒绝,防止 OOM
 const MAX_FILE_SIZE = 200 * 1024 * 1024;
+// 下载总时长上限(覆盖 headers + 重定向 + body 读取全程)
+// 此前每跳 30s 超时在拿到响应头后就 clear,body 读取阶段零超时,
+// 慢滴响应可无限挂住。200MB 慢网约 2-3 分钟,5 分钟足够宽裕。
+const DOWNLOAD_TIMEOUT_MS = 300000;
 
 // ---------- SSRF 防护 ----------
 
@@ -176,14 +183,33 @@ export async function loadManifest(): Promise<Manifest> {
   try {
     const raw = await fs.readFile(MANIFEST_PATH, 'utf-8');
     return JSON.parse(raw) as Manifest;
-  } catch {
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    // ENOENT = 首次运行,正常返回空;
+    // 其他错误(parse 失败/读损坏)先把坏文件改名备份再返回空 ——
+    // 否则空态会被下一个写操作固化为"只剩 1 条"的 manifest,全部条目永久丢失
+    if (err.code !== 'ENOENT') {
+      const backup = `${MANIFEST_PATH}.corrupt-${Date.now()}`;
+      try {
+        await fs.rename(MANIFEST_PATH, backup);
+        console.error(`[cache] manifest 损坏,已备份到 ${backup}`);
+      } catch {
+        /* 备份失败也继续返回空态 */
+      }
+    }
     return { entries: {} };
   }
 }
 
+// [Robust] 原子写:tmp + rename。
+// 此前直接 fs.writeFile,进程在写入中途被杀(Ctrl+C/断电)会留下截断的 JSON,
+// 下一个写操作读到空 manifest 再写回 → 全部条目的 projectId/favorited 永久丢失。
+// rename 在同目录内是原子操作,读者要么看到旧文件要么看到完整新文件。
 export async function saveManifest(m: Manifest) {
   await ensureDirs();
-  await fs.writeFile(MANIFEST_PATH, JSON.stringify(m, null, 2), 'utf-8');
+  const tmp = `${MANIFEST_PATH}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(m, null, 2), 'utf-8');
+  await fs.rename(tmp, MANIFEST_PATH);
 }
 
 // 简单 hash(不追求密码学强度,URL 去重够用)
@@ -222,6 +248,10 @@ export async function cacheExternalUrl(
 }
 
 // 实际下载逻辑(被并发锁包裹)
+// [Perf+Robust] 下载(网络 IO,可能数十秒~分钟级)在 manifest 锁**外**执行,
+// 锁只包 manifest 的读-改-写(毫秒级)。此前整个下载圈在锁内,一个大视频的
+// 慢滴响应能让收藏 PATCH/上传/列表全部排队,缓存层整体假死。
+// 同 URL 重复下载由 inFlight 去重 + 锁内二次查重双保险。
 async function doCache(
   url: string,
   type: 'image' | 'video',
@@ -230,27 +260,55 @@ async function doCache(
 ): Promise<CacheResult> {
   // [S1] SSRF 校验:下载前先验域名
   assertSafeUrl(url);
-  // [S2] DNS rebinding 防护:fetch 前预解析,拒绝解析到内网的域名
-  const parsed = new URL(url);
-  await assertSafeDns(parsed.hostname);
+  const hash = await hashUrl(url);
 
-  await ensureDirs();
-
-  // 已存在检查也放进锁里,避免和另一个正在写的请求竞争
-  return withManifestLock(async () => {
+  // 快速路径:锁内查已缓存,命中直接复用(无网络开销)
+  const existing = await withManifestLock(async () => {
     const manifest = await loadManifest();
-    const hash = await hashUrl(url);
-
-    // 已缓存,直接复用
-    if (manifest.entries[hash]) {
-      const entry = manifest.entries[hash];
+    const entry = manifest.entries[hash];
+    if (entry) {
       assertSafeLocalPath(entry.localPath); // 防御性:读出来也校验
       return {
         hash,
         localPath: entry.localPath,
         fullPath: path.join(LIBRARY_DIR, entry.localPath),
         created: false,
-      };
+      } as CacheResult;
+    }
+    return null;
+  });
+  if (existing) return existing;
+
+  await ensureDirs();
+
+  // ---- 锁外:DNS 预解析 + 下载(重定向手动跟随,每跳重新跑 SSRF + DNS 校验) ----
+  await assertSafeDns(new URL(url).hostname);
+
+  // abort 信号覆盖整个下载周期(headers + 重定向 + body 读取全程)
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
+  let tmpPath: string | undefined;
+  try {
+    let resp = await fetch(url, { signal: controller.signal, redirect: 'manual' });
+
+    let hops = 0;
+    while (resp.status >= 300 && resp.status < 400 && resp.headers.get('location') && hops < 5) {
+      const redirectUrl = new URL(resp.headers.get('location')!, url).href;
+      assertSafeUrl(redirectUrl);
+      await assertSafeDns(new URL(redirectUrl).hostname);
+      resp = await fetch(redirectUrl, { signal: controller.signal, redirect: 'manual' });
+      url = redirectUrl;
+      hops++;
+    }
+    if (resp.status >= 300 && resp.status < 400) {
+      throw new Error('下载失败: 重定向次数超过 5 次,疑似无限重定向');
+    }
+    if (!resp.ok) {
+      throw new Error(`下载失败: HTTP ${resp.status}`);
+    }
+    const contentLength = Number(resp.headers.get('content-length') || 0);
+    if (contentLength > MAX_FILE_SIZE) {
+      throw new Error(`文件过大(${(contentLength / 1024 / 1024).toFixed(1)}MB),超过 ${MAX_FILE_SIZE / 1024 / 1024}MB 限制`);
     }
 
     const ext = extFromUrl(url, type === 'image' ? '.png' : '.mp4');
@@ -258,88 +316,65 @@ async function doCache(
     const localPath = `${subdir}/${hash}${ext}`;
     assertSafeLocalPath(localPath);
     const fullPath = path.join(LIBRARY_DIR, localPath);
+    // 先写 .part 半成品,锁内确认后再 rename 到正式路径
+    // (中断/失败留下的是 .part 而不是残缺正式文件)
+    tmpPath = `${fullPath}.part`;
 
-    // 下载 + 大小限制(防止大视频 OOM)
-    // [BugFix] 1. 加超时(防慢速攻击挂死 manifest 锁)
-    //          2. 禁止自动重定向 + 手动校验最终 URL(防重定向 SSRF)
-    //          3. 流式读取边累计边校验大小(防无 Content-Length 的 OOM)
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
-    let resp: Response;
-    try {
-      resp = await fetch(url, { signal: controller.signal, redirect: 'manual' });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    // [BugFix] 手动跟随重定向,每跳都重新跑 SSRF + DNS 校验
-    let hops = 0;
-    while (resp.status >= 300 && resp.status < 400 && resp.headers.get('location') && hops < 5) {
-      const redirectUrl = new URL(resp.headers.get('location')!, url).href;
-      assertSafeUrl(redirectUrl);
-      await assertSafeDns(new URL(redirectUrl).hostname);
-      const redirectController = new AbortController();
-      const redirectTimer = setTimeout(() => redirectController.abort(), 30000);
-      try {
-        resp = await fetch(redirectUrl, { signal: redirectController.signal, redirect: 'manual' });
-      } finally {
-        clearTimeout(redirectTimer);
-      }
-      url = redirectUrl;
-      hops++;
-    }
-    if (resp.status >= 300 && resp.status < 400) {
-      throw new Error('下载失败: 重定向次数超过 5 次,疑似无限重定向');
-    }
-
-    if (!resp.ok) {
-      throw new Error(`下载失败: HTTP ${resp.status}`);
-    }
-    const contentLength = Number(resp.headers.get('content-length') || 0);
-    if (contentLength > MAX_FILE_SIZE) {
-      throw new Error(`文件过大(${(contentLength / 1024 / 1024).toFixed(1)}MB),超过 ${(MAX_FILE_SIZE / 1024 / 1024)}MB 限制`);
-    }
-    // [BugFix] 流式读取 + 累计大小校验(无 Content-Length 时也能在超限时及时中断)
-    const reader = resp.body?.getReader();
-    if (!reader) {
-      const arrBuf = await resp.arrayBuffer();
-      const b = Buffer.from(arrBuf);
-      if (b.length > MAX_FILE_SIZE) {
-        throw new Error(`文件过大(${(b.length / 1024 / 1024).toFixed(1)}MB),超过 ${(MAX_FILE_SIZE / 1024 / 1024)}MB 限制`);
-      }
-      await fs.writeFile(fullPath, b);
-      return { hash, localPath, fullPath, created: true };
-    }
-    const chunks: Buffer[] = [];
+    // 流式写盘:pipeline(背压自动处理)+ 大小限制 Transform。
+    // 此前把全部 chunk 收进内存再 concat,200MB 视频峰值占 200MB 内存。
     let received = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      received += value!.length;
-      if (received > MAX_FILE_SIZE) {
-        await reader.cancel().catch(() => {});
-        throw new Error(`文件过大(已下载 ${(received / 1024 / 1024).toFixed(1)}MB),超过 ${(MAX_FILE_SIZE / 1024 / 1024)}MB 限制`);
+    const limiter = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        received += chunk.length;
+        if (received > MAX_FILE_SIZE) {
+          cb(new Error(`文件过大(已下载 ${(received / 1024 / 1024).toFixed(1)}MB),超过 ${MAX_FILE_SIZE / 1024 / 1024}MB 限制`));
+          return;
+        }
+        cb(null, chunk);
+      },
+    });
+    await pipeline(
+      Readable.fromWeb(resp.body as unknown as import('stream/web').ReadableStream),
+      limiter,
+      createWriteStream(tmpPath),
+      { signal: controller.signal }
+    );
+
+    // ---- 锁内:二次查重(并发期间可能有人写了同 hash)→ rename + 写 manifest ----
+    return await withManifestLock(async () => {
+      const fresh = await loadManifest();
+      const prior = fresh.entries[hash];
+      if (prior) {
+        // 别人已写入:丢弃本次下载,复用已有条目
+        await fs.unlink(tmpPath!).catch(() => {});
+        return {
+          hash,
+          localPath: prior.localPath,
+          fullPath: path.join(LIBRARY_DIR, prior.localPath),
+          created: false,
+        } as CacheResult;
       }
-      chunks.push(Buffer.from(value!));
-    }
-    const buf = Buffer.concat(chunks);
-    await fs.writeFile(fullPath, buf);
-
-    // 在锁内重新读取最新 manifest 再写入,避免覆盖期间其他并发写入
-    const fresh = await loadManifest();
-    fresh.entries[hash] = {
-      hash,
-      originalUrl: url,
-      localPath,
-      type,
-      prompt,
-      createdAt: new Date().toISOString(),
-      projectId,
-    };
-    await saveManifest(fresh);
-
-    return { hash, localPath, fullPath, created: true };
-  });
+      await fs.rename(tmpPath!, fullPath);
+      tmpPath = undefined; // 已 rename,catch 不需要再清理
+      fresh.entries[hash] = {
+        hash,
+        originalUrl: url,
+        localPath,
+        type,
+        prompt,
+        createdAt: new Date().toISOString(),
+        projectId,
+      };
+      await saveManifest(fresh);
+      return { hash, localPath, fullPath, created: true } as CacheResult;
+    });
+  } catch (e) {
+    // 失败清理 .part 半成品(锁内已被 rename 的情况除外)
+    if (tmpPath) await fs.unlink(tmpPath).catch(() => {});
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // 根据 hash 取 manifest 条目(无所有权校验)
@@ -429,6 +464,10 @@ export async function setFavorited(
  * 把同源 URL(/api/cache/xxx)转成 data URL(base64)
  * 让 Agnes API 能"看到"本地图片/上传图片(因为 Agnes 服务器无法访问 localhost)
  * [C1] 只对图片转 base64,视频文件太大不转;加 10MB 上限防 OOM
+ *
+ * [Robust] 失败路径显性化:此前条目缺失/超限/读失败都静默把 /api/cache/xxx
+ * 原样传给上游(Agnes 服务器访问不到 localhost 路径)——结果是上游报模糊错误,
+ * 或上游忽略该图直接生成(用户以为参考图生效了)。现在直接抛明确错误。
  */
 const MAX_BASE64_SIZE = 10 * 1024 * 1024; // 10MB(base64 后约 13MB,安全)
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
@@ -437,49 +476,46 @@ const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov']);
 export async function resolveLocalImages(urls: string[]): Promise<string[]> {
   const result: string[] = [];
   for (const url of urls) {
-    if (url.startsWith('/api/cache/')) {
-      const hash = url.replace('/api/cache/', '');
-      // [M1] hash 格式校验,和 GET /api/cache/[hash] 一致
-      if (!/^[0-9a-f]{1,32}$/.test(hash)) {
-        result.push(url);
-        continue;
-      }
-      try {
-        const entry = await getEntryByHash(hash);
-        if (!entry) { result.push(url); continue; }
-
-        const ext = path.extname(entry.localPath).toLowerCase();
-        // [C1] 视频文件不转 base64(太大,且 Agnes 参考图不需要视频)
-        if (VIDEO_EXTS.has(ext)) {
-          result.push(url);
-          continue;
-        }
-        // 只转图片格式
-        if (!IMAGE_EXTS.has(ext)) {
-          result.push(url);
-          continue;
-        }
-
-        const fullPath = path.join(LIBRARY_DIR, entry.localPath);
-        const stat = await fs.stat(fullPath);
-        // [C1] 大小上限,防 OOM
-        if (stat.size > MAX_BASE64_SIZE) {
-          result.push(url);
-          continue;
-        }
-
-        const buf = await fs.readFile(fullPath);
-        const mime = ext === '.png' ? 'image/png'
-          : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg'
-          : ext === '.webp' ? 'image/webp'
-          : ext === '.gif' ? 'image/gif' : 'image/png';
-        result.push(`data:${mime};base64,${buf.toString('base64')}`);
-      } catch {
-        result.push(url);
-      }
-    } else {
+    // 非本站缓存 URL(上游外链/已是 data URL)直接透传
+    if (!url.startsWith('/api/cache/')) {
       result.push(url);
+      continue;
     }
+    const hash = url.replace('/api/cache/', '');
+    // hash 非法 = 不是我们的缓存格式,按原样透传(防御性,正常流程到不了)
+    if (!/^[0-9a-f]{1,32}$/.test(hash)) {
+      result.push(url);
+      continue;
+    }
+
+    const entry = await getEntryByHash(hash);
+    if (!entry) {
+      throw new Error(`本地缓存条目不存在(${hash}),图片文件可能已被清理,请重新生成或上传`);
+    }
+
+    const ext = path.extname(entry.localPath).toLowerCase();
+    // [C1] 视频文件不转 base64(太大,且 Agnes 参考图不需要视频)
+    if (VIDEO_EXTS.has(ext)) {
+      throw new Error('参考图不能是视频文件(请检查连线上游是否为视频节点)');
+    }
+    // 只转图片格式
+    if (!IMAGE_EXTS.has(ext)) {
+      throw new Error(`不支持的参考图格式(${ext}),仅支持 PNG/JPEG/WebP/GIF`);
+    }
+
+    const fullPath = path.join(LIBRARY_DIR, entry.localPath);
+    const stat = await fs.stat(fullPath);
+    // [C1] 大小上限,防 OOM —— 显性报错而非静默丢图
+    if (stat.size > MAX_BASE64_SIZE) {
+      throw new Error(`参考图过大(${(stat.size / 1024 / 1024).toFixed(1)}MB),发送给上游的上限为 ${MAX_BASE64_SIZE / 1024 / 1024}MB,请压缩后重新上传`);
+    }
+
+    const buf = await fs.readFile(fullPath);
+    const mime = ext === '.png' ? 'image/png'
+      : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg'
+      : ext === '.webp' ? 'image/webp'
+      : ext === '.gif' ? 'image/gif' : 'image/png';
+    result.push(`data:${mime};base64,${buf.toString('base64')}`);
   }
   return result;
 }

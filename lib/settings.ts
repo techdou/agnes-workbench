@@ -124,14 +124,6 @@ export const useSettings = create<SettingsState>((set, get) => ({
   },
 }));
 
-// ---------- 便捷读取(非组件环境,如 agnes.ts 读 apiKey) ----------
-
-export function getApiKey(): string {
-  const s = useSettings.getState().settings;
-  return s.apiKey || process.env.AGNES_API_KEY || '';
-}
-
-export function getBaseUrl(): string {
-  const s = useSettings.getState().settings;
-  return s.baseUrl || process.env.AGNES_BASE_URL || 'https://apihub.agnes-ai.com';
-}
+// 注:服务端 API key 的读取在 route 层(请求头 X-Agnes-Key / env 兜底),
+// 客户端 bundle 读不到 process.env.AGNES_API_KEY(Next 只注入 NEXT_PUBLIC_ 前缀),
+// 此前这里的 getApiKey/getBaseUrl 是无效死代码,已删除。

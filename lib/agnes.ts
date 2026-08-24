@@ -489,33 +489,6 @@ export async function getVideoStatus(identifier: string, ctx?: CallContext): Pro
   return parseResult(data);
 }
 
-// ---------- 视频轮询工具(给前端用) ----------
-
-export interface PollOptions {
-  intervalMs?: number;
-  timeoutMs?: number;
-  onProgress?: (progress: number, status: string) => void;
-}
-
-export async function pollVideoUntilDone(
-  identifier: string,
-  opts: PollOptions = {}
-): Promise<VideoStatusResult> {
-  const interval = opts.intervalMs ?? 5000;
-  const timeout = opts.timeoutMs ?? 900000; // 15 分钟
-  const deadline = Date.now() + timeout;
-  let last: VideoStatusResult;
-  do {
-    last = await getVideoStatus(identifier);
-    if (last.status === 'completed' || last.status === 'failed') return last;
-    if (typeof last.progress === 'number') {
-      opts.onProgress?.(last.progress, last.status);
-    }
-    await new Promise((r) => setTimeout(r, interval));
-  } while (Date.now() < deadline);
-  throw new Error(`视频 ${identifier} 轮询超时,最后状态:${last.status}`);
-}
-
 // ---------- 导出模型常量(给 UI 提示用) ----------
 
 export const MODELS = {

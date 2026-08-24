@@ -296,11 +296,15 @@ npm run build && npm start
 
 ### Vercel
 
-1. [vercel.com](https://vercel.com) → Import → 选 `techdou/agnes-workbench`
+1. [vercel.com](vercel.com) → Import → 选 `techdou/agnes-workbench`
 2. Environment Variables 添加 `AGNES_API_KEY`
 3. Deploy(`vercel.json` 已配置香港节点)
 
-> ⚠️ Vercel serverless 文件系统临时,`library/` 缓存不持久。自部署无此限制。
+> ⚠️ **重要:Vercel 部署仅适用于纯生成功能,本地缓存层不可用。** serverless 文件系统
+> 只有 `/tmp` 可写且不持久,`library/` 缓存(上传图片、生成结果归档、收藏画廊、项目画廊)
+> 在 Vercel 上会报错或丢失;manifest 写锁是单进程内存状态,serverless 多实例下失效。
+> 需要完整功能(收藏/画廊/上传/缓存)请自托管:`npm run build && npm start` 跑在常驻
+> Node 进程上,所有特性可用且数据落在磁盘。
 
 ## 🔧 CI/CD
 
