@@ -41,10 +41,16 @@ export function Dashboard() {
   }
 
   async function handleNewProject() {
-    const name = t('dashboard.untitled');
-    const id = await createProject(name);
-    pushToast(t('toast.projectCreated'), 'success');
-    router.push(`/canvas/${id}`);
+    try {
+      const name = t('dashboard.untitled');
+      const id = await createProject(name);
+      pushToast(t('toast.projectCreated'), 'success');
+      router.push(`/canvas/${id}`);
+    } catch (e) {
+      // [BugFix] IndexedDB 写失败此前是 unhandled rejection,新建静默失败
+      console.error('新建项目失败:', e);
+      pushToast(t('toast.saveFailed'), 'error');
+    }
   }
 
   async function handleImportClick() {
@@ -84,29 +90,35 @@ export function Dashboard() {
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const result = await importWorkflow(file);
-    if (!result.ok || !result.project) {
-      pushToast(result.error || t('toast.importFailed'), 'error');
-      return;
-    }
-    // 创建新项目
-    const { genId } = await import('@/lib/store');
-    const id = genId('proj');
-    const now = new Date().toISOString();
-    const project: Project = {
-      id,
-      name: result.project.name,
-      nodes: result.project.nodes,
-      edges: result.project.edges,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await saveProject(project);
-    pushToast(t('toast.workflowImported', { name: project.name }), 'success');
-    await refresh();
-    // 清空 input,允许重复导入同一文件
+    // [BugFix] 无论成败都先清空 input:失败 return 跳过清空的话,
+    // 重选同一个文件不触发 onChange
     e.target.value = '';
+    if (!file) return;
+    try {
+      const result = await importWorkflow(file);
+      if (!result.ok || !result.project) {
+        pushToast(result.error || t('toast.importFailed'), 'error');
+        return;
+      }
+      // 创建新项目
+      const { genId } = await import('@/lib/store');
+      const id = genId('proj');
+      const now = new Date().toISOString();
+      const project: Project = {
+        id,
+        name: result.project.name,
+        nodes: result.project.nodes,
+        edges: result.project.edges,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await saveProject(project);
+      pushToast(t('toast.workflowImported', { name: project.name }), 'success');
+      await refresh();
+    } catch (err) {
+      console.error('导入工作流失败:', err);
+      pushToast(t('toast.importFailed'), 'error');
+    }
   }
 
   if (loading) {

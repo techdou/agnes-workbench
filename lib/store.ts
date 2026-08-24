@@ -17,7 +17,7 @@ import {
   type OnEdgesChange,
   type OnNodesChange,
 } from '@xyflow/react';
-import { getUpstreamNodes, collectUpstreamOutputs, VIDEO_NODE_TYPES } from './workflow';
+import { getUpstreamNodes, collectUpstreamOutputs, wouldCreateCycle, CYCLE_ERROR, VIDEO_NODE_TYPES } from './workflow';
 import { toast } from './useToast';
 import { t } from './i18n';
 import {
@@ -127,6 +127,8 @@ async function fetchWithRetry(
       return resp;
     } catch (err) {
       lastErr = err;
+      // 外部取消(节点 CANCEL/切项目):直接抛,不重试
+      if (externalSignal?.aborted) throw err;
       // 非网络错误(业务异常/编程错误)直接抛,别浪费时间重试
       if (!isNetworkError(err)) throw err;
       if (attempt < retries) {
@@ -146,11 +148,14 @@ async function fetchWithRetry(
     : new Error(`网络请求失败(已重试 ${retries} 次)`);
 }
 
+// [C3] signal 参数:节点取消时 abort 在途请求(否则 CANCEL 后节点要等
+// 100s 超时×3 次重试全部跑完才恢复 idle)
 async function callImage(
   mode: 'text-to-image' | 'image-to-image',
   prompt: string,
   size: string,
-  inputImageUrls?: string[]
+  inputImageUrls?: string[],
+  signal?: AbortSignal
 ): Promise<{ urls: string[] }> {
   // [Robust] 图像生成端到端含翻译,实测 10~30s,客户端 100s 超时 + 2 次重试
   const resp = await fetchWithRetry('/api/agnes/image', {
@@ -158,6 +163,7 @@ async function callImage(
     headers: authHeaders(),
     body: JSON.stringify({ mode, prompt, size, inputImageUrls, ...modelParams() }),
     timeoutMs: 100000,
+    signal,
   });
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));
@@ -166,13 +172,14 @@ async function callImage(
   return resp.json();
 }
 
-async function callText(prompt: string, system?: string): Promise<string> {
+async function callText(prompt: string, system?: string, signal?: AbortSignal): Promise<string> {
   // [Robust] LLM 文本生成通常较快,60s 超时足够;扩写场景偶发慢响应靠重试兜底
   const resp = await fetchWithRetry('/api/agnes/text', {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ prompt, system, temperature: 0.7, ...modelParams() }),
     timeoutMs: 60000,
+    signal,
   });
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));
@@ -183,13 +190,14 @@ async function callText(prompt: string, system?: string): Promise<string> {
   return r.content as string;
 }
 
-async function callVideoCreate(body: Record<string, unknown>): Promise<{ videoId?: string; id?: string; status: string }> {
+async function callVideoCreate(body: Record<string, unknown>, signal?: AbortSignal): Promise<{ videoId?: string; id?: string; status: string }> {
   // [Robust] 视频任务创建实测 <1s,但偶有排队,60s 超时 + 2 次重试
   const resp = await fetchWithRetry('/api/agnes/video/create', {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ ...body, ...modelParams() }),
     timeoutMs: 60000,
+    signal,
   });
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));
@@ -198,7 +206,7 @@ async function callVideoCreate(body: Record<string, unknown>): Promise<{ videoId
   return resp.json();
 }
 
-async function callVideoStatus(id: string): Promise<{ status: string; progress?: number; url?: string; error?: string }> {
+async function callVideoStatus(id: string, signal?: AbortSignal): Promise<{ status: string; progress?: number; url?: string; error?: string }> {
   const s = useSettings.getState().settings;
   const params = new URLSearchParams({ id });
   if (s.videoModel) params.set('videoModel', s.videoModel);
@@ -208,6 +216,7 @@ async function callVideoStatus(id: string): Promise<{ status: string; progress?:
   const resp = await fetchWithRetry(`/api/agnes/video/status?${params}`, {
     headers: authHeaders(),
     timeoutMs: 30000,
+    signal,
   }, 1);
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));
@@ -294,13 +303,20 @@ export function getRecommendedTargets(sourceType: string): string[] {
 
 function isValidConnection(connection: Connection | Edge): boolean {
   // 取 source 和 target 的节点类型
-  const nodes = useFlowStore.getState().nodes;
+  const { nodes, edges } = useFlowStore.getState();
   const src = nodes.find((n) => n.id === connection.source);
   const tgt = nodes.find((n) => n.id === connection.target);
   if (!src || !tgt) return true; // 查不到就放行(不阻塞 React Flow 内部行为)
   const allowed = ALLOWED_CONNECTIONS[tgt.type || ''];
   if (!allowed) return true; // 目标无限制(如 text 节点谁都能连)
-  return allowed.has(src.type || '');
+  if (!allowed.has(src.type || '')) return false; // 类型白名单(onConnect 处已 toast)
+  // [BugFix] 环检测:同类型互连(如图生图→图生图)允许连,两个节点互连即成环,
+  // 此前运行时 getUpstreamNodes 抛错但无任何 UI 反馈("点了没反应")。
+  if (wouldCreateCycle(edges, connection.source!, connection.target!)) {
+    toast(t('toast.connectionCycle'), 'error');
+    return false;
+  }
+  return true;
 }
 
 // ---------- 自动保存(防抖) ----------
@@ -312,8 +328,51 @@ function scheduleAutoSave() {
   if (saveTimer) clearTimeout(saveTimer);
   useFlowStore.getState().setSaveStatus('saving');
   saveTimer = setTimeout(async () => {
+    saveTimer = null;
     await useFlowStore.getState().persistCurrentProject();
+    // 失败处理在 persistCurrentProject 内部(catch + toast + 回 idle)
   }, 1500);
+}
+
+// 冲刷挂起的防抖保存(切项目/新建项目前调用)
+// [BugFix] 此前 loadProject 直接覆盖 store,编辑后 1.5s 内切项目时
+// 待触发的 timer persist 的是新项目内容,旧项目最后一笔编辑静默丢失。
+async function flushAutoSave(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  const s = useFlowStore.getState();
+  if (s.currentProjectId && s.saveStatus === 'saving') {
+    await s.persistCurrentProject();
+  }
+}
+
+// ---------- 视频 RPM 统一闸门 ----------
+
+// [C1+F2] 所有创建视频任务的路径(runAll/多选并发运行/手动运行/递归重跑上游)
+// 共享同一个 65s 间隔队列——此前只有 runAll 有节流,多选 Ctrl+Enter 并发运行
+// 或手动跑下游节点(递归重跑 error 态视频上游)都会背靠背创建任务吃 429。
+// 链式预约:并发调用者排队,轮到自己时补足与上一次 create 的间隔。
+const VIDEO_MIN_INTERVAL_MS = 65000;
+let lastVideoCreateAt = 0;
+let videoSlotChain: Promise<void> = Promise.resolve();
+
+function ensureVideoSlot(isCancelled?: () => boolean): Promise<void> {
+  const run = async () => {
+    const wait = VIDEO_MIN_INTERVAL_MS - (Date.now() - lastVideoCreateAt);
+    if (wait > 0) {
+      const deadline = Date.now() + wait;
+      while (Date.now() < deadline) {
+        // 取消:放弃槽位直接返回(未记 lastVideoCreateAt,不影响后续预约者)
+        if (isCancelled?.()) return;
+        await new Promise((r) => setTimeout(r, Math.min(200, deadline - Date.now())));
+      }
+    }
+    lastVideoCreateAt = Date.now();
+  };
+  videoSlotChain = videoSlotChain.then(run, run);
+  return videoSlotChain;
 }
 
 // ---------- Store ----------
@@ -362,13 +421,21 @@ const runningControllers = new Map<string, () => void>();
 const runningPromises = new Map<string, Promise<void>>();
 
 // [C1] Run All 限流 + 取消
-// Agnes 视频 RPM ≈ 1/分钟,多视频节点自动间隔(留 5s buffer),可被 cancelRunAll 中止
+// Agnes 视频 RPM ≈ 1/分钟,视频创建统一走 ensureVideoSlot 闸门(见上)
 // 注:store.ts 在 client bundle,env 只能 build 时注入,这里用硬编码便于审查
-const VIDEO_MIN_INTERVAL_MS = 65000;
 // [BugFix] 旧代码用全局布尔 runAllAborted,第二次 runAll 进来重置为 false,
 // 第一次 runAll 从 sleep 醒来读到 false 继续跑——两轮 runAll 同时执行。
 // 改成 token:每轮 runAll 拿唯一 token,循环检查 token 是否仍是自己的。
 let runAllToken = 0;
+
+// 取消所有运行并等它们真正退出(切项目/新建项目前用)
+// [BugFix] 此前 loadProject 不取消运行,视频轮询在后台继续跑(最长 15 分钟),
+// 期间 undo/redo 全局被拦、temporal 保持 pause、迟到 progress 回调污染新项目。
+async function cancelAllAndWait(): Promise<void> {
+  runAllToken++;
+  for (const id of [...runningControllers.keys()]) cancelRun(id);
+  await Promise.all([...runningPromises.values()].map((p) => p.catch(() => {})));
+}
 
 export const useFlowStore = create<FlowState>()(
   temporal(
@@ -432,8 +499,12 @@ export const useFlowStore = create<FlowState>()(
   },
 
   updateNodeData: (id, patch) => {
+    const nodes = get().nodes;
+    // [BugFix] 节点已删除时直接返回:迟到的轮询/上传回调(最长 15 分钟后)
+    // 仍会对已删 id 调 update,无条件 .map 新数组会触发全量重渲染 + autosave 重写
+    if (!nodes.some((n) => n.id === id)) return;
     set({
-      nodes: get().nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)),
+      nodes: nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)),
     });
     scheduleAutoSave();
   },
@@ -447,42 +518,61 @@ export const useFlowStore = create<FlowState>()(
 
     const silent = !!opts?.silent;
     const p = (async () => {
-      const { nodes, edges } = get();
-      // 拓扑排序:拿到需要先跑的上游(不含自己)
-      const upstream = getUpstreamNodes(nodes, edges, id);
-      const self = nodes.find((n) => n.id === id);
-      if (!self) return;
+      try {
+        const { nodes, edges } = get();
+        // 拓扑排序:拿到需要先跑的上游(不含自己)
+        const upstream = getUpstreamNodes(nodes, edges, id);
+        const self = nodes.find((n) => n.id === id);
+        if (!self) return;
 
-      // 按顺序跑上游里 status !== 'done' 的
-      for (const up of upstream) {
-        if (up.id === id) continue;
-        const upData = up.data as { status?: string };
-        if (upData.status === 'done') continue; // 已完成跳过
-        if (upData.status === 'running') {
-          // [M3] 直接 await 同一个 Promise,不再轮询 store
-          const existing = runningPromises.get(up.id);
-          if (existing) {
-            await existing.catch(() => {}); // 上游失败不阻断,下游会自己报错
+        // 按顺序跑上游里 status !== 'done' 的
+        for (const up of upstream) {
+          if (up.id === id) continue;
+          const upData = up.data as { status?: string };
+          if (upData.status === 'done') continue; // 已完成跳过
+          if (upData.status === 'running') {
+            // [M3] 直接 await 同一个 Promise,不再轮询 store
+            const existing = runningPromises.get(up.id);
+            if (existing) {
+              await existing.catch(() => {}); // 上游失败不阻断,下游会自己报错
+            }
+            continue;
           }
-          continue;
+          // [H2] 联动上游也用 silent,失败只在末端节点弹一次 toast
+          await get().runNode(up.id, { silent: true }).catch(() => {});
         }
-        // [H2] 联动上游也用 silent,失败只在末端节点弹一次 toast
-        await get().runNode(up.id, { silent: true }).catch(() => {});
-      }
 
-      // 跑自己
-      await executeNode(id, { silent });
+        // 跑自己
+        await executeNode(id, { silent });
+      } catch (e) {
+        // [BugFix] 兜底(典型:工作流有环,getUpstreamNodes 抛错)。
+        // 此前 promise 无 catch,组件 onRun 裸调 → console unhandled rejection,
+        // 节点状态不动、无 toast,"点了没反应"。
+        const raw = e instanceof Error ? e.message : String(e);
+        const msg = raw === CYCLE_ERROR ? t('error.cycle') : raw;
+        useFlowStore.getState().updateNodeData(id, { status: 'error', error: msg });
+        if (!silent) toast(msg, 'error');
+      }
     })();
 
     runningPromises.set(id, p);
     return p.finally(() => runningPromises.delete(id));
   },
 
-  // [C1] 视频类节点按 Agnes RPM 限制自动间隔(默认 65s/个),避免触发限流
+  // [C1] 全图运行。视频 RPM 限流统一由 ensureVideoSlot 闸门保证(见模块级定义),
+  // 所有路径(runAll/多选/手动)共享,此处不再单独 sleep。
   runAll: async () => {
     const { nodes, edges } = get();
     // 全图拓扑排序:反复取入度为0的
-    const sorted = topologicalSort(nodes, edges);
+    // [BugFix] 环检测错误放 toast,此前 throw 在开头 toast 之前 → 整轮静默中止
+    let sorted;
+    try {
+      sorted = topologicalSort(nodes, edges);
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : String(e);
+      toast(raw === CYCLE_ERROR ? t('error.cycle') : raw, 'error');
+      return;
+    }
     // 统计视频节点个数,只在 >1 个时才提示限流
     const videoCount = sorted.filter((n) => VIDEO_NODE_TYPES.has(n.type || '')).length;
     toast(t('toast.runningAll', { count: sorted.length }), 'info');
@@ -493,29 +583,13 @@ export const useFlowStore = create<FlowState>()(
     // [BugFix] token 机制:每轮 runAll 拿唯一 token,
     // 新一轮 runAll 或 cancelRunAll 会递增 token,旧循环检测到不匹配自动退出
     const myToken = ++runAllToken;
-    let lastVideoStartedAt = 0;
 
     for (const n of sorted) {
       if (myToken !== runAllToken) break;
       const d = n.data as { status?: string };
       if (d.status === 'done') continue;
-
-      // [C1] 视频节点限流:距离上一个视频节点开始不足间隔就 sleep 补足
-      if (VIDEO_NODE_TYPES.has(n.type || '') && lastVideoStartedAt > 0) {
-        const elapsed = Date.now() - lastVideoStartedAt;
-        const wait = VIDEO_MIN_INTERVAL_MS - elapsed;
-        if (wait > 0) {
-          // 分片 sleep(每 200ms 检查一次取消),刷新页面自然中止
-          const deadline = Date.now() + wait;
-          while (Date.now() < deadline) {
-            if (myToken !== runAllToken) break;
-            await new Promise((r) => setTimeout(r, Math.min(200, deadline - Date.now())));
-          }
-        }
-      }
-
-      if (myToken !== runAllToken) break;
-      if (VIDEO_NODE_TYPES.has(n.type || '')) lastVideoStartedAt = Date.now();
+      // 视频间隔等待在 executeNode 的 ensureVideoSlot 里(可被取消),
+      // 取消时节点 cancelled → 循环下一轮 token 检查退出
       await get().runNode(n.id);
     }
     if (myToken === runAllToken) toast(t('toast.allComplete'), 'success');
@@ -588,6 +662,10 @@ export const useFlowStore = create<FlowState>()(
   // ---------- 项目制 ----------
 
   createProject: async (name) => {
+    // [BugFix] 新建前:取消旧项目的运行 + 冲刷挂起的防抖保存,
+    // 防止旧项目的轮询回调/未保存编辑污染新项目
+    await cancelAllAndWait();
+    await flushAutoSave();
     const id = genId('proj');
     const now = new Date().toISOString();
     const project: Project = {
@@ -612,6 +690,11 @@ export const useFlowStore = create<FlowState>()(
   },
 
   loadProject: async (id) => {
+    // [BugFix] 切换前:取消当前项目的运行 + 冲刷挂起的防抖保存。
+    // 此前不取消 → 视频轮询后台继续跑(最长 15 分钟),期间 undo/redo 全局被拦、
+    // temporal 保持 pause;不冲刷 → 1.5s 防抖窗口内的编辑静默丢失。
+    await cancelAllAndWait();
+    await flushAutoSave();
     const project = await getProject(id);
     if (!project) return false;
     // [M4] 加载项目时重置所有 running 状态为 idle
@@ -638,22 +721,30 @@ export const useFlowStore = create<FlowState>()(
   persistCurrentProject: async () => {
     const { currentProjectId, currentProjectName, nodes, edges } = get();
     if (!currentProjectId) return;
-    // 先读现有项目(保留 createdAt),再更新
-    const existing = await getProject(currentProjectId);
-    // 缩略图:取画布里第一张生成结果的 cachedUrl(图片优先,视频次之)
-    // 不用 html-to-image 那种重依赖,用内容本身的缩略图更直观
-    const thumbnail = pickThumbnail(nodes);
-    const project: Project = {
-      id: currentProjectId,
-      name: currentProjectName,
-      nodes,
-      edges,
-      thumbnail: thumbnail || existing?.thumbnail,
-      createdAt: existing?.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    await saveProject(project);
-    set({ saveStatus: 'saved' });
+    try {
+      // 先读现有项目(保留 createdAt),再更新
+      const existing = await getProject(currentProjectId);
+      // 缩略图:取画布里第一张生成结果的 cachedUrl(图片优先,视频次之)
+      // 不用 html-to-image 那种重依赖,用内容本身的缩略图更直观
+      const thumbnail = pickThumbnail(nodes);
+      const project: Project = {
+        id: currentProjectId,
+        name: currentProjectName,
+        nodes,
+        edges,
+        thumbnail: thumbnail || existing?.thumbnail,
+        createdAt: existing?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      await saveProject(project);
+      set({ saveStatus: 'saved' });
+    } catch (e) {
+      // [BugFix] IndexedDB 写失败(配额满/隐私模式)此前静默 unhandled rejection,
+      // saveStatus 永卡 'saving'。回 idle 并提示用户。
+      console.error('[persist] 项目保存失败:', e);
+      set({ saveStatus: 'idle' });
+      toast(t('toast.saveFailed'), 'error');
+    }
   },
 
   setSaveStatus: (s) => set({ saveStatus: s }),
@@ -694,9 +785,8 @@ export const useFlowStore = create<FlowState>()(
 
   // [C1] 取消 runAll:递增 token 让循环退出 + 取消所有正在跑的节点
   cancelRunAll: () => {
-    runAllToken++;
-    // 同时取消所有正在跑的节点
-    for (const id of [...runningControllers.keys()]) cancelRun(id);
+    // cancelAllAndWait 含同样的取消逻辑,这里不等退出(fire-and-forget)
+    void cancelAllAndWait();
   },
 
   // [MEDIUM] 断开节点所有连线(走 action 触发 autosave)
@@ -748,10 +838,17 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
   // 防止 await 期间用户切换项目导致缓存写入错误的项目(跨项目污染)
   const projectIdSnapshot = useFlowStore.getState().currentProjectId || undefined;
 
-  // [C3] 注册取消控制器
+  // [C3] 注册取消控制器:置 cancelled 标志 + abort 在途网络请求
+  // [C3-fix] 此前只置标志,CANCEL 后在途 fetch(最长 100s×3 次重试)继续跑完,
+  // 节点要等旧请求结束才恢复 idle,看起来像"卡死"。
   let cancelled = false;
-  const cancel = () => { cancelled = true; };
+  const ac = new AbortController();
+  const cancel = () => {
+    cancelled = true;
+    ac.abort();
+  };
   runningControllers.set(id, cancel);
+  const signal = ac.signal;
 
   // [H2] 运行期间暂停 undo 历史跟踪:进度轮询/状态变更不入栈
   // (此前靠 partialize 剥离 running 瞬态,但 .map 破坏引用判等,进度 tick 照样全量入栈,
@@ -786,7 +883,7 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
         const systemPrompt = buildEnhanceSystemPrompt(targetType, language);
 
         // 单次调用:扩写结果直接是用户选定语言的 prompt,写进 text 传下游
-        const expanded = await callText(text, systemPrompt);
+        const expanded = await callText(text, systemPrompt, signal);
         if (cancelled) return;
         updateNodeData(id, { text: expanded, status: 'done' });
         return;
@@ -822,7 +919,7 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
       if (!prompt) throw new Error(t('error.missingPrompt'));
 
       const size = d.size || settings.defaultImageSize;
-      const result = await callImage(mode, prompt, size, inputImages);
+      const result = await callImage(mode, prompt, size, inputImages, signal);
       if (cancelled) return;
       const url = result.urls[0];
       if (!url) throw new Error(t('error.noImageUrl'));
@@ -887,14 +984,17 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
         };
       }
 
-      const created = await callVideoCreate(createBody);
+      // [C1+F2] 视频 RPM 统一闸门:所有创建路径共享 65s 间隔(可被取消中断等待)
+      await ensureVideoSlot(() => cancelled);
+      if (cancelled) return;
+      const created = await callVideoCreate(createBody, signal);
       if (cancelled) return;
       const videoId = created.videoId || created.id;
       if (!videoId) throw new Error(t('error.videoCreateFailed'));
       updateNodeData(id, { videoId, progress: 0 });
 
       // [C3+M10] 轮询:指数退避 + 取消检查
-      const result = await pollVideo(videoId, id, () => cancelled);
+      const result = await pollVideo(videoId, id, () => cancelled, signal);
       if (cancelled) return;
       if (!result.url) throw new Error(t('error.videoNoUrl'));
       const cached = await cacheUrl(result.url, 'video', prompt, projectIdSnapshot);
@@ -924,7 +1024,11 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
 
     updateNodeData(id, { status: 'done' });
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
+    // [C3-fix] 取消路径不记录错误:abort 引发的 AbortError/取消 throw
+    // 不是真实失败,finally 里统一重置 idle
+    if (cancelled) return;
+    const raw = e instanceof Error ? e.message : String(e);
+    const msg = raw === CYCLE_ERROR ? t('error.cycle') : raw;
     updateNodeData(id, { status: 'error', error: msg });
     // [H2/M8] silent 时不弹 toast(联动上游失败只在末端节点报一次)
     if (!silent) toast(msg, 'error');
@@ -984,7 +1088,8 @@ function cancelRun(id: string): Promise<void> {
 async function pollVideo(
   videoId: string,
   nodeId: string,
-  isCancelled: () => boolean
+  isCancelled: () => boolean,
+  signal?: AbortSignal
 ): Promise<{ url?: string }> {
   const deadline = Date.now() + 900000; // 15 分钟
   let interval = 2000;
@@ -999,9 +1104,11 @@ async function pollVideo(
 
     let st: { status: string; progress?: number; url?: string; error?: string };
     try {
-      st = await callVideoStatus(videoId);
+      st = await callVideoStatus(videoId, signal);
       consecutiveErrors = 0; // 成功一次就清零
     } catch (err) {
+      // abort 引发的失败 = 取消,不要当成查询失败重试
+      if (isCancelled()) throw new Error(t('toast.runCancelled'));
       consecutiveErrors++;
       if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
         // 连续 5 次失败,判定任务真挂了
@@ -1013,7 +1120,7 @@ async function pollVideo(
     update(nodeId, { progress: typeof st.progress === 'number' ? st.progress : 0 });
 
     if (st.status === 'completed') return { url: st.url };
-    if (st.status === 'failed') throw new Error(st.error || '视频生成失败');
+    if (st.status === 'failed') throw new Error(st.error || t('error.videoFailed'));
 
     // 指数退避,封顶 30 秒
     interval = Math.min(interval * 1.5, 30000);
@@ -1049,7 +1156,7 @@ export function topologicalSort(nodes: Node[], edges: Edge[]): Node[] {
     // 区分:孤立节点(无连线)正常加入;有连线但卡住 = 存在环
     const hasEdges = unvisited.some((n) => edges.some((e) => e.source === n.id || e.target === n.id));
     if (hasEdges) {
-      throw new Error('工作流存在环,无法执行(请检查节点连线是否形成循环)');
+      throw new Error(CYCLE_ERROR);
     }
     for (const n of unvisited) result.push(n.id);
   }

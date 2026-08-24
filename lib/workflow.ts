@@ -6,6 +6,10 @@
 
 import type { Edge, Node } from '@xyflow/react';
 
+// 环错误用稳定 code 抛出,由调用方(store)翻译成 i18n 文案
+// (本文件保持无副作用依赖,便于单测)
+export const CYCLE_ERROR = 'WORKFLOW_CYCLE';
+
 // 视频类节点类型(其 resultUrl 是视频)——单一定义,store 和本文件复用
 export const VIDEO_NODE_TYPES = new Set([
   'textToVideo', 'imageToVideo', 'multiImageVideo', 'keyframe', 'videoPreview',
@@ -57,7 +61,7 @@ export function getUpstreamNodes(
     }
   }
   if (result.length !== visited.size) {
-    throw new Error('工作流存在环,无法拓扑排序');
+    throw new Error(CYCLE_ERROR);
   }
   // 把 targetId 移到末尾(确保它是最后一个)
   const ordered = result.filter((id) => id !== targetId);
@@ -94,4 +98,30 @@ export function collectUpstreamOutputs(
     if (typeof d.videoUrl === 'string' && d.videoUrl) result.videos.push(d.videoUrl);
   }
   return result;
+}
+
+// 环检测(连线时用):新增 source→target 边是否形成环
+// ⟺ target 沿现有边(出边方向)已可达 source。
+// 纯函数,供 store.isValidConnection 调用 + 单测。
+export function wouldCreateCycle(edges: Edge[], source: string, target: string): boolean {
+  if (source === target) return true; // 自环
+  const adj = new Map<string, string[]>();
+  for (const e of edges) {
+    const list = adj.get(e.source) ?? [];
+    list.push(e.target);
+    adj.set(e.source, list);
+  }
+  const visited = new Set<string>([target]);
+  const queue = [target];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    for (const next of adj.get(id) ?? []) {
+      if (next === source) return true;
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return false;
 }
