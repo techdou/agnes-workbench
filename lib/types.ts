@@ -35,18 +35,28 @@ export interface TextNodeData extends BaseNodeData {
   outputChinese?: boolean;
 }
 
+// [F1] 批量生图的单张结果:原始 URL + 本地缓存 URL(缓存失败时 cached 缺失)
+export interface ImageGalleryItem {
+  url: string;
+  cached?: string;
+}
+
 export interface TextToImageData extends BaseNodeData {
   prompt: string;
   size: string; // 如 1024x768
-  resultUrl?: string; // 生成结果图 URL
-  cachedUrl?: string; // 本地缓存同源 URL
+  count?: number; // [F1] 一次生成的张数(1/2/4),默认 1
+  resultUrl?: string; // 生成结果图 URL(主图)
+  cachedUrl?: string; // 本地缓存同源 URL(主图)
+  gallery?: ImageGalleryItem[]; // [F1] 本批全部结果(点选切换主图)
 }
 
 export interface ImageToImageData extends BaseNodeData {
   prompt: string;
   size: string;
+  count?: number;
   resultUrl?: string;
   cachedUrl?: string;
+  gallery?: ImageGalleryItem[];
 }
 
 // [L1] 四个视频类节点(textToVideo/imageToVideo/multiImageVideo/keyframe)

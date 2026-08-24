@@ -98,6 +98,9 @@ const zh = {
   'node.clickToReplace': '点击替换图片',
   'node.imageOnly': '仅支持图片文件',
   'node.uploadFailed': '上传失败: HTTP {status}',
+  'node.count': '张数',
+  'node.batchResults': '本批结果 · 点选主图',
+  'node.pickMain': '设为主图',
 
   // 视频参数区(VideoParams)
   'vp.frames': '帧数 · 8n+1',

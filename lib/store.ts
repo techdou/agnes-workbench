@@ -909,7 +909,7 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
     // 2. 文生图 / 图生图
     if (nodeType === 'textToImage' || nodeType === 'imageToImage') {
       const upstream = collectUpstreamOutputs(nodes, edges, id);
-      const d = target.data as { prompt?: string; size?: string };
+      const d = target.data as { prompt?: string; size?: string; count?: number };
       // 自动拼接:未被 @ 引用的上游文本 + 用户手输 prompt(而非二选一丢弃)
       const rawPrompt = d.prompt || '';
       const autoText = collectAutoTexts(rawPrompt, nodes, edges, id);
@@ -933,13 +933,34 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
       if (!prompt) throw new Error(t('error.missingPrompt'));
 
       const size = d.size || settings.defaultImageSize;
-      const result = await callImage(mode, prompt, size, inputImages, signal);
+      // [F1] 批量生图:一次并发 N 张(Agnes images API 无可靠的 n 参数,前端并发等价)。
+      // 部分失败容忍:成功几张算几张,全部失败才报错。
+      // 注:每次调用各自带一次翻译(route 内),温度 0 幂等,仅多花翻译开销。
+      const count = Math.min(Math.max(d.count ?? 1, 1), 4);
+      const settled = await Promise.allSettled(
+        Array.from({ length: count }, () => callImage(mode, prompt, size, inputImages, signal))
+      );
       if (cancelled) return;
-      const url = result.urls[0];
-      if (!url) throw new Error(t('error.noImageUrl'));
-      const cached = await cacheUrl(url, 'image', prompt, projectIdSnapshot);
+      const urls = settled
+        .filter((r): r is PromiseFulfilledResult<{ urls: string[] }> => r.status === 'fulfilled')
+        .map((r) => r.value.urls[0])
+        .filter((u): u is string => !!u);
+      if (urls.length === 0) {
+        const firstRejected = settled.find((r) => r.status === 'rejected');
+        throw firstRejected && firstRejected.status === 'rejected' && firstRejected.reason instanceof Error
+          ? firstRejected.reason
+          : new Error(t('error.noImageUrl'));
+      }
+      // 全部缓存(并行,失败回退原 URL)
+      const cachedList = await Promise.all(urls.map((u) => cacheUrl(u, 'image', prompt, projectIdSnapshot)));
       if (cancelled) return;
-      updateNodeData(id, { resultUrl: url, cachedUrl: cached, status: 'done' });
+      const gallery = urls.map((u, i) => ({ url: u, cached: cachedList[i] }));
+      updateNodeData(id, {
+        resultUrl: gallery[0].url,
+        cachedUrl: gallery[0].cached,
+        gallery,
+        status: 'done',
+      });
       return;
     }
 

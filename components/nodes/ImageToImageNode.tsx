@@ -4,10 +4,12 @@ import { useFlowStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 import { NodeShell, NodeLabel, ResultThumb, selectClass, selectStyle } from './NodeShell';
 import { FavoriteButton } from './FavoriteButton';
+import { ResultGallery } from './ResultGallery';
 import { NodeMentionInput } from '@/components/NodeMentionInput';
 import type { ImageToImageData } from '@/lib/types';
 
 const SIZES = ['1024x768', '1024x1024', '768x1024'];
+const COUNTS = [1, 2, 4];
 
 export function ImageToImageNode({ id, data }: { id: string; data: ImageToImageData }) {
   const update = useFlowStore((s) => s.updateNodeData);
@@ -40,19 +42,44 @@ export function ImageToImageNode({ id, data }: { id: string; data: ImageToImageD
         placeholder={t('node.promptPlaceholder.text')}
         rows={3}
       />
-      <NodeLabel>{t('node.size')}</NodeLabel>
-      <select
-        value={data.size || '1024x768'}
-        onChange={(e) => update(id, { size: e.target.value })}
-        className={selectClass}
-        style={selectStyle}
-      >
-        {SIZES.map((s) => (
-          <option key={s} value={s}>
-            {s}
-          </option>
-        ))}
-      </select>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <NodeLabel>{t('node.size')}</NodeLabel>
+          <select
+            value={data.size || '1024x768'}
+            onChange={(e) => update(id, { size: e.target.value })}
+            className={selectClass}
+            style={selectStyle}
+          >
+            {SIZES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <NodeLabel>{t('node.count')}</NodeLabel>
+          <select
+            value={data.count ?? 1}
+            onChange={(e) => update(id, { count: Number(e.target.value) })}
+            className={selectClass}
+            style={selectStyle}
+          >
+            {COUNTS.map((c) => (
+              <option key={c} value={c}>
+                ×{c}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {/* [F1] 本批结果网格:点选切换主图 */}
+      <ResultGallery
+        gallery={data.gallery || []}
+        activeUrl={data.cachedUrl}
+        onPick={(g) => update(id, { resultUrl: g.url, cachedUrl: g.cached || g.url })}
+      />
       {data.cachedUrl && (
         <>
           <ResultThumb url={data.cachedUrl} />

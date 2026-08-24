@@ -98,6 +98,9 @@ const en = {
   'node.clickToReplace': 'Click to replace image',
   'node.imageOnly': 'Only image files are supported',
   'node.uploadFailed': 'Upload failed: HTTP {status}',
+  'node.count': 'Count',
+  'node.batchResults': 'Batch results · tap to set main',
+  'node.pickMain': 'Set as main image',
 
   // Video params (VideoParams)
   'vp.frames': 'Frames · 8n+1',
