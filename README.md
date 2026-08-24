@@ -2,7 +2,7 @@
 
 > 基于 [Agnes AI](https://agnes-ai.com) 全模态 API 的节点式创作工作台 · ComfyUI 风格连线画布
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-amber.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org)
 [![React Flow](https://img.shields.io/badge/@xyflow/react-12-blue)](https://reactflow.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)](https://www.typescriptlang.org/)
@@ -341,4 +341,4 @@ npx tsc --noEmit  # 类型检查(0 error)
 
 ## 📝 License
 
-[MIT](LICENSE) © 2026 TechDou
+[Apache-2.0](LICENSE) © 2026 TechDou
