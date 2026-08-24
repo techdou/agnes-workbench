@@ -6,7 +6,7 @@
 [![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org)
 [![React Flow](https://img.shields.io/badge/@xyflow/react-12-blue)](https://reactflow.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)](https://www.typescriptlang.org/)
-[![Vitest](https://img.shields.io/badge/Tests-72%20passed-brightgreen)](lib/__tests__/)
+[![Vitest](https://img.shields.io/badge/Tests-83%20passed-brightgreen)](lib/__tests__/)
 [![CI](https://github.com/techdou/agnes-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/techdou/agnes-workbench/actions/workflows/ci.yml)
 
 通过拖拽节点、连线编排,一句话驱动 Agnes 的文本、图片、视频全模态生成能力。支持项目管理、工作流导入导出、多图参考融合、结构化 prompt 扩写(英文/中文输出可选)、★ 全局画廊收藏、移动端触屏适配、撤销/重做、中英双语。
@@ -105,9 +105,15 @@
 
 ### 其他
 
+- **批量生图** — 文生图/图生图节点可选 ×1/×2/×4 张并发生成,结果网格点选设为主图,全部自动进画廊
+- **seed 复现** — 视频节点高级参数支持 seed + 负面提示词(相同 seed 复现同一结果)
+- **视频断点恢复** — 刷新/重开页面后已有任务自动续接轮询,不重复创建(RPM 1/分钟下不浪费配额)
+- **Run All 并行调度** — 分层拓扑,同层无依赖节点并发(图片上限 3),视频节点统一 65s 闸门限流并在节点上显示 ⏳ 倒计时
+- **子图模板** — 框选节点 → 批量条 ◈ 存为模板 → `/` 命令面板"我的模板"一键插入(id 自动重映射)
+- **分享链接** — Toolbar ⇗ 把工作流编码进 URL hash 复制,打开链接确认即导入(零后端)
+- **存储管理** — 设置 → 存储:占用统计(图片/视频/上传/孤儿文件)、一键清理未收藏、画廊内单条删除
 - **中文 prompt 自动翻译** — 非英文提示词自动翻成英文再调 API
 - **本地永久缓存** — 生成结果下载到 `library/`,原 URL 过期也能访问
-- **Run All 限流** — 视频节点自动间隔 65s/个,避免触发 Agnes RPM 限制
 - **中英双语** — 设置面板一键切换,即时生效
 - **暗/亮双主题** — 磷光工作室风格,持久化,首屏防闪烁
 - **动态模型** — 设置面板拉取 Agnes 最新可用模型,支持自定义填入新模型名
@@ -276,15 +282,15 @@ agnes-workbench/
 
 ## 🔒 安全
 
-- **API Key** 存在 `.env.local`(或设置面板),`.gitignore` 排除,**不入库**
-- **生成内容**缓存在 `library/`,不入库
+- **API Key** 存在 `.env.local`(或设置面板),`.gitignore` 排除,**不入库**;请求级 baseUrl 覆盖仅在自带 key 时生效,落 env key 时强制 env 地址(防 key 被参数带去任意 URL)
+- **CSRF 防护** — 所有有副作用的 POST/PATCH/DELETE(生成、上传、收藏、缓存写入)同源校验(origin/host 比对,共享 `lib/http-guards`)
 - **SSRF 防护** — 缓存代理域名白名单(只允许 Agnes 域名,可 env 扩充)
 - **DNS rebinding 防护** — fetch 前 `dns.lookup` 预解析所有 A/AAAA 记录,任一解析到内网段就拒绝
-- **CSRF 防护** — PATCH 接口同源校验(origin/host 比对)
 - **路径遍历防护** — 所有本地路径校验不越出 `library/` 目录
-- **文件大小上限** — 200MB(缓存)/ 20MB(上传)/ 10MB(base64 转换)
+- **文件大小上限** — 200MB(缓存)/ 20MB(上传)/ 10MB(base64 转换);上传带 PNG/JPEG/WebP/GIF 魔数校验
 - **@节点引用安全** — 只允许引用通过连线连到当前节点的上游节点
 - **undo/redo 安全** — 节点运行中禁用撤销/重做,避免状态分叉
+- **工作流导入校验** — 节点类型/data 结构/悬空边逐项校验归一,畸形 JSON 不进画布
 
 ## 🚢 部署
 
@@ -329,14 +335,14 @@ multi-user 分支需要额外的环境变量(`DATABASE_URL` / `AUTH_SECRET` / `E
 ## 🧪 测试
 
 ```bash
-npm test          # 跑全部 72 个单测
+npm test          # 跑全部 83 个单测
 npm run lint      # ESLint(0 error)
 npx tsc --noEmit  # 类型检查(0 error)
 ```
 
 测试覆盖:
 - `workflow.test.ts` — 拓扑排序、上游输出收集、环检测
-- `topological-sort.test.ts` — 执行顺序拓扑排序(依赖优先级、稳定性)
+- `topological-sort.test.ts` — 执行顺序拓扑排序、**分层拓扑(并行调度)**、**连线环检测**
 - `prompt-resolve.test.ts` — @引用解析(图片/文本)、自动拼接、目标类型检测
 - `store.test.ts` — 节点推荐列表
 - `cache.test.ts` — 过滤排序纯函数(projectId/收藏/组合/老数据 fallback)
