@@ -3,7 +3,7 @@
 //   - phosphor-projects:每个项目(画布)的完整数据,key = projectId
 //   - phosphor-settings:全局设置(单一对象,key = 'app-settings')
 
-import { get, set, del, keys, entries, createStore } from 'idb-keyval';
+import { get, set, del, entries, createStore } from 'idb-keyval';
 import type { Edge, Node } from '@xyflow/react';
 
 // ---------- 数据结构 ----------

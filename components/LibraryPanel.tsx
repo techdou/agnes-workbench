@@ -65,6 +65,22 @@ export function LibraryPanel({ open, onClose, onCountChange }: LibraryPanelProps
     }
   }
 
+  // [F5] 删除单条缓存(文件 + manifest 条目):确认后乐观移除,失败回滚
+  async function deleteEntry(hash: string) {
+    if (!window.confirm(t('archive.deleteConfirm'))) return;
+    const prev = entries;
+    const nextEntries = entries.filter((e) => e.hash !== hash);
+    setEntries(nextEntries);
+    onCountChange?.(nextEntries.length);
+    try {
+      const resp = await fetch(`/api/cache/${hash}`, { method: 'DELETE' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    } catch {
+      setEntries(prev); // 失败回滚
+      onCountChange?.(prev.length);
+    }
+  }
+
   // 挂载时静默拉一次 count(即使面板未打开,Toolbar 徽标也需要)
   useEffect(() => {
     const projectId = useFlowStore.getState().currentProjectId;
@@ -200,6 +216,19 @@ export function LibraryPanel({ open, onClose, onCountChange }: LibraryPanelProps
                       aria-pressed={!!e.favorited}
                     >
                       {e.favorited ? '★' : '☆'}
+                    </button>
+                    {/* [F5] 删除:从本地缓存移除文件+条目 */}
+                    <button
+                      onClick={() => deleteEntry(e.hash)}
+                      className="absolute right-1 top-8 z-10 rounded px-1.5 py-0.5 font-mono text-[10px] leading-none backdrop-blur-sm transition-transform hover:scale-125"
+                      style={{
+                        background: 'color-mix(in srgb, var(--c-void) 85%, transparent)',
+                        color: 'var(--c-text-faint)',
+                      }}
+                      title={t('archive.delete')}
+                      aria-label={t('archive.delete')}
+                    >
+                      ✕
                     </button>
                     <div className="px-1.5 py-1.5">
                       <p className="line-clamp-2 font-[family-name:var(--font-display)] text-[10px] leading-tight" style={{ color: 'var(--c-text-dim)' }}>

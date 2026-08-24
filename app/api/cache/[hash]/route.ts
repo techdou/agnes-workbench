@@ -1,7 +1,7 @@
 // 缓存代理:GET 按 hash 取本地文件(流式 + Range),PATCH 切换收藏
 // (POST 缓存提交已统一到 /api/cache/item)
 import { NextRequest, NextResponse } from 'next/server';
-import { getEntryByHash, setFavorited, LIBRARY_DIR, assertSafeLocalPath } from '@/lib/cache';
+import { getEntryByHash, setFavorited, deleteEntryByHash, LIBRARY_DIR, assertSafeLocalPath } from '@/lib/cache';
 import { isSameOrigin, sameOriginReject } from '@/lib/http-guards';
 import { Readable } from 'stream';
 import { createReadStream } from 'fs';
@@ -106,6 +106,27 @@ export async function GET(
     // fs 错误消息带内部绝对路径,不透传给客户端;完整错误进服务端日志
     console.error('[cache GET] 读取缓存文件失败:', e);
     return NextResponse.json({ error: '读取缓存文件失败' }, { status: 500 });
+  }
+}
+
+// DELETE /api/cache/[hash] —— [F5] 删除单条缓存(文件 + manifest 条目)
+// 画布上引用该文件的节点会显示裂图,由调用方(UI)确认后调用
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ hash: string }> }
+) {
+  try {
+    if (!isSameOrigin(req)) return sameOriginReject();
+    const { hash } = await params;
+    if (!/^[0-9a-f]{1,32}$/.test(hash)) {
+      return NextResponse.json({ error: '非法 hash' }, { status: 400 });
+    }
+    const entry = await deleteEntryByHash(hash);
+    return NextResponse.json({ hash: entry.hash, deleted: true });
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    const status = /未找到/.test(msg) ? 404 : 500;
+    return NextResponse.json({ error: /未找到/.test(msg) ? msg : '删除失败' }, { status });
   }
 }
 

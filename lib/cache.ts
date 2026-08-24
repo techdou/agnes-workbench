@@ -522,3 +522,91 @@ export async function resolveLocalImages(urls: string[]): Promise<string[]> {
 
 // 导出供路由层使用
 export { LIBRARY_DIR, assertSafeLocalPath };
+
+// ---------- [F5] 存储管理:统计 / 单条删除 / 批量清理 ----------
+
+export interface StorageStats {
+  totalBytes: number;
+  imagesBytes: number;
+  videosBytes: number;
+  uploadsBytes: number;
+  entryCount: number;
+  imageCount: number;
+  videoCount: number;
+  orphanFiles: number; // 磁盘上有但 manifest 没记录的文件(下载中断的 .part 已排除)
+  manifestBytes: number;
+}
+
+async function dirStats(dir: string): Promise<{ bytes: number; files: number }> {
+  try {
+    const names = await fs.readdir(dir);
+    let bytes = 0;
+    let files = 0;
+    for (const name of names) {
+      if (name.endsWith('.part')) continue; // 半成品不计入
+      const st = await fs.stat(path.join(dir, name)).catch(() => null);
+      if (st?.isFile()) {
+        bytes += st.size;
+        files++;
+      }
+    }
+    return { bytes, files };
+  } catch {
+    return { bytes: 0, files: 0 };
+  }
+}
+
+export async function getStorageStats(): Promise<StorageStats> {
+  const [imgs, vids, ups, manifestStat] = await Promise.all([
+    dirStats(IMAGES_DIR),
+    dirStats(VIDEOS_DIR),
+    dirStats(path.join(LIBRARY_DIR, 'uploads')),
+    fs.stat(MANIFEST_PATH).catch(() => null),
+  ]);
+  const manifest = await loadManifest();
+  const entries = Object.values(manifest.entries);
+  const diskFiles = imgs.files + vids.files + ups.files;
+  return {
+    totalBytes: imgs.bytes + vids.bytes + ups.bytes,
+    imagesBytes: imgs.bytes,
+    videosBytes: vids.bytes,
+    uploadsBytes: ups.bytes,
+    entryCount: entries.length,
+    imageCount: entries.filter((e) => e.type === 'image').length,
+    videoCount: entries.filter((e) => e.type === 'video').length,
+    orphanFiles: Math.max(0, diskFiles - entries.length),
+    manifestBytes: manifestStat?.size ?? 0,
+  };
+}
+
+// 删除单条:锁内删 manifest 条目 + 磁盘文件。
+// 先落 manifest 再删文件——失败留下的孤儿文件比"manifest 已删但文件还在"好处理。
+export async function deleteEntryByHash(hash: string): Promise<ManifestEntry> {
+  return withManifestLock(async () => {
+    const manifest = await loadManifest();
+    const entry = manifest.entries[hash];
+    if (!entry) throw new Error(`hash ${hash} 未找到`);
+    assertSafeLocalPath(entry.localPath);
+    delete manifest.entries[hash];
+    await saveManifest(manifest);
+    await fs.unlink(path.join(LIBRARY_DIR, entry.localPath)).catch(() => {});
+    return entry;
+  });
+}
+
+// 批量清理未收藏条目(可限定项目),返回删除数量与释放字节数
+export async function pruneUnfavorited(projectId?: string): Promise<{ count: number; bytes: number }> {
+  const manifest = await loadManifest();
+  const victims = Object.values(manifest.entries).filter(
+    (e) => !e.favorited && (!projectId || e.projectId === projectId)
+  );
+  let bytes = 0;
+  for (const e of victims) {
+    const st = await fs.stat(path.join(LIBRARY_DIR, e.localPath)).catch(() => null);
+    if (st) bytes += st.size;
+  }
+  for (const e of victims) {
+    await deleteEntryByHash(e.hash).catch(() => {});
+  }
+  return { count: victims.length, bytes };
+}
