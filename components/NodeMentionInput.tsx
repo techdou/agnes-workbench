@@ -8,6 +8,7 @@ import { useFlowStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 import { NODE_SIGIL } from '@/lib/node-metadata';
 import { useDraftValue } from '@/lib/useDraftValue';
+import { useShallow } from 'zustand/react/shallow';
 
 interface NodeMentionInputProps {
   nodeId: string;          // 当前节点 id(用于查上游)
@@ -20,8 +21,6 @@ interface NodeMentionInputProps {
 
 export function NodeMentionInput({ nodeId, value, onChange, placeholder, rows = 3, allowImageRef = true }: NodeMentionInputProps) {
   const t = useTranslation();
-  const nodes = useFlowStore((s) => s.nodes);
-  const edges = useFlowStore((s) => s.edges);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composingRef = useRef(false); // IME 组字期标记:只用于跳过 @ 检测(文本本身照常同步)
   // 本地草稿态受控:修 IME 拼音灌入 / 删除键光标跳走 / Ctrl+Z 失效(详见 useDraftValue)
@@ -31,21 +30,27 @@ export function NodeMentionInput({ nodeId, value, onChange, placeholder, rows = 
   const [activeIdx, setActiveIdx] = useState(0);
 
   // 查上游节点(已连线到当前节点的 source 节点):text 节点始终纳入;图片节点受 allowImageRef 控制
-  const upstreamNodes = useMemo(() => {
-    const upstreamIds = edges.filter((e) => e.target === nodeId).map((e) => e.source);
-    return nodes.filter((n) => {
-      if (!upstreamIds.includes(n.id)) return false;
-      // 文本节点:有 text 字段即纳入(@ 引用文本内容),无论 allowImageRef
-      if (n.type === 'text') {
-        const td = n.data as { text?: string };
-        return !!td.text;
+  // [Perf] selector 收窄 + useShallow 浅比较:此前订阅全量 nodes/edges,视频轮询
+  // 每 2-30s 一次 progress tick 会让全画布 mention 框全部重渲染;
+  // 浅比较下未变化的节点对象引用相同 → 不触发本组件重渲染
+  const upstreamNodes = useFlowStore(
+    useShallow((s: { nodes: { id: string; type?: string; data?: Record<string, unknown> }[]; edges: { target: string; source: string }[] }) =>
+      {
+        const upstreamIds = new Set(s.edges.filter((e) => e.target === nodeId).map((e) => e.source));
+        return s.nodes.filter((n) => {
+          if (!upstreamIds.has(n.id)) return false;
+          // 文本节点:有 text 字段即纳入(@ 引用文本内容),无论 allowImageRef
+          if (n.type === 'text') {
+            return !!(n.data as { text?: string } | undefined)?.text;
+          }
+          // 图片节点:仅在 allowImageRef 时纳入
+          if (!allowImageRef) return false;
+          const d = n.data as { resultUrl?: string; imageUrl?: string; cachedUrl?: string } | undefined;
+          return !!(d?.resultUrl || d?.imageUrl || d?.cachedUrl);
+        });
       }
-      // 图片节点:仅在 allowImageRef 时纳入
-      if (!allowImageRef) return false;
-      const d = n.data as { resultUrl?: string; imageUrl?: string; cachedUrl?: string };
-      return !!(d.resultUrl || d.imageUrl || d.cachedUrl);
-    });
-  }, [nodes, edges, nodeId, allowImageRef]);
+    )
+  );
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (!mentionOpen) return;

@@ -3,6 +3,7 @@
 
 import type { Edge, Node } from '@xyflow/react';
 import { toast } from './useToast';
+import { t } from './i18n';
 
 /**
  * 解析文本节点的扩写目标类型
@@ -22,7 +23,8 @@ export function resolveTargetType(
     if (dn?.type) downstreamTypes.add(dn.type);
   }
   if (downstreamTypes.size > 1) {
-    toast('检测到多个下游类型,已用第一个。建议手动指定扩写目标', 'info');
+    // [i18n] 此前硬编码中文,英文界面下混排
+    toast(t('toast.multipleDownstream'), 'info');
   }
   for (const did of downstreamIds) {
     const dn = nodes.find((n) => n.id === did);

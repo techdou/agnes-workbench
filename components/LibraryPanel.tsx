@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useFlowStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
+import { useSettings } from '@/lib/settings';
 import { GalleryVideo } from './MediaCard';
 
 interface Entry {
@@ -22,6 +23,7 @@ interface LibraryPanelProps {
 
 export function LibraryPanel({ open, onClose, onCountChange }: LibraryPanelProps) {
   const t = useTranslation();
+  const language = useSettings((s) => s.settings.language);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -168,7 +170,7 @@ export function LibraryPanel({ open, onClose, onCountChange }: LibraryPanelProps
                     >
                       <div className="relative aspect-square overflow-hidden">
                         {e.type === 'image' ? (
-                          <img src={`/api/cache/${e.hash}`} alt={e.prompt || ''} className="h-full w-full object-cover transition-transform group-hover:scale-105" />
+                          <img src={`/api/cache/${e.hash}`} alt={e.prompt || ''} loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105" />
                         ) : (
                           <GalleryVideo hash={e.hash} />
                         )}
@@ -204,7 +206,7 @@ export function LibraryPanel({ open, onClose, onCountChange }: LibraryPanelProps
                         {e.prompt || t('archive.noPrompt')}
                       </p>
                       <p className="mt-1 font-mono text-[8px] tracking-wider" style={{ color: 'var(--c-text-ghost)' }}>
-                        {new Date(e.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                        {new Date(e.createdAt).toLocaleString(language === 'en' ? 'en-US' : 'zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
                       </p>
                     </div>
                   </div>

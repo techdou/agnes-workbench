@@ -420,6 +420,20 @@ const runningControllers = new Map<string, () => void>();
 // [M3] 运行中的节点 Promise:节点ID → 正在执行的 Promise
 const runningPromises = new Map<string, Promise<void>>();
 
+// [Temporal] 非 executeNode 的异步操作(如图片上传)注册运行状态用:
+// 暂停 undo 历史 + 让 undo/redo 的"运行中"拦截生效。
+// 返回 end() —— 操作结束时必须调用(资源清理以最后一个结束为准)。
+// 此前 ImageInputNode 直接 update(status:'running'),不注册控制器也不
+// pause temporal,上传期间退回"每击键一条历史"的污染窗口。
+export function beginTransientOperation(id: string): () => void {
+  runningControllers.set(id, () => {});
+  useFlowStore.temporal.getState().pause();
+  return () => {
+    runningControllers.delete(id);
+    if (runningControllers.size === 0) useFlowStore.temporal.getState().resume();
+  };
+}
+
 // [C1] Run All 限流 + 取消
 // Agnes 视频 RPM ≈ 1/分钟,视频创建统一走 ensureVideoSlot 闸门(见上)
 // 注:store.ts 在 client bundle,env 只能 build 时注入,这里用硬编码便于审查

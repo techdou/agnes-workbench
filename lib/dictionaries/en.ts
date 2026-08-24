@@ -96,6 +96,8 @@ const en = {
   'node.uploaded': 'UPLOADED',
   'node.dragOrClick': 'Drag image here or click to select',
   'node.clickToReplace': 'Click to replace image',
+  'node.imageOnly': 'Only image files are supported',
+  'node.uploadFailed': 'Upload failed: HTTP {status}',
   'node.videoPromptPlaceholder': 'Motion instructions…',
   'node.emptyText': 'Text node is empty',
   'node.runSelected': 'Run selected nodes',
@@ -163,6 +165,7 @@ const en = {
   'toast.undoBlockedWhileRunning': 'Cannot undo while nodes are running (wait for completion)',
   'toast.redoBlockedWhileRunning': 'Cannot redo while nodes are running (wait for completion)',
   'toast.videoRateLimit': 'Video rate-limited: auto-spacing to {interval}s/node to avoid RPM limits',
+  'toast.multipleDownstream': 'Multiple downstream types detected; using the first. Consider setting the target manually',
 
   // Archive panel
   'archive.title': 'Gallery',

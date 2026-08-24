@@ -3,7 +3,7 @@
 //   - phosphor-projects:每个项目(画布)的完整数据,key = projectId
 //   - phosphor-settings:全局设置(单一对象,key = 'app-settings')
 
-import { get, set, del, keys, createStore } from 'idb-keyval';
+import { get, set, del, keys, entries, createStore } from 'idb-keyval';
 import type { Edge, Node } from '@xyflow/react';
 
 // ---------- 数据结构 ----------
@@ -26,10 +26,10 @@ const settingsStore = createStore('phosphor-settings', 'kv');
 // ---------- 项目 CRUD ----------
 
 export async function getAllProjects(): Promise<Project[]> {
-  const allKeys = await keys(projectsStore);
+  // [Perf] entries() 一次游标拿全部,替代 keys() + 循环 get 的 N+1 模式
+  const all = await entries(projectsStore);
   const projects: Project[] = [];
-  for (const k of allKeys) {
-    const p = await get(k, projectsStore);
+  for (const [, p] of all) {
     if (p) projects.push(p as Project);
   }
   // 按 updatedAt 倒序(最近编辑在前)

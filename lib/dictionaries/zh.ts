@@ -96,6 +96,8 @@ const zh = {
   'node.uploaded': '已上传',
   'node.dragOrClick': '拖拽图片到这里 或 点击选择',
   'node.clickToReplace': '点击替换图片',
+  'node.imageOnly': '仅支持图片文件',
+  'node.uploadFailed': '上传失败: HTTP {status}',
   'node.videoPromptPlaceholder': '动画指令…',
   'node.emptyText': '文本节点内容为空',
   'node.runSelected': '运行选中节点',
@@ -163,6 +165,7 @@ const zh = {
   'toast.undoBlockedWhileRunning': '节点运行中,暂不可撤销(等运行结束)',
   'toast.redoBlockedWhileRunning': '节点运行中,暂不可重做(等运行结束)',
   'toast.videoRateLimit': '视频节点限流:已自动间隔至 {interval}s/个,避免触发 RPM 限制',
+  'toast.multipleDownstream': '检测到多个下游类型,已用第一个。建议手动指定扩写目标',
 
   // 归档面板
   'archive.title': '画廊',

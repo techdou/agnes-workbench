@@ -25,6 +25,7 @@ export function GalleryPage() {
   const router = useRouter();
   const pushToast = useToast((s) => s.push);
   const loadSettings = useSettings((s) => s.load);
+  const language = useSettings((s) => s.settings.language);
 
   const [entries, setEntries] = useState<GalleryEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -242,7 +243,7 @@ export function GalleryPage() {
                   )}
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-[9px] tracking-wider" style={{ color: 'var(--c-text-ghost)' }}>
-                      {new Date(e.favoritedAt || e.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                      {new Date(e.favoritedAt || e.createdAt).toLocaleString(language === 'en' ? 'en-US' : 'zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
                     </span>
                     <div className="flex items-center gap-1">
                       {e.projectId && (
