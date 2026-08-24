@@ -7,7 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useFlowStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 import { useToast } from '@/lib/useToast';
-import { exportWorkflow } from '@/lib/workflow-io';
+import { exportWorkflow, encodeShareUrl } from '@/lib/workflow-io';
 
 interface ToolbarProps {
   onOpenPalette: () => void;
@@ -60,6 +60,23 @@ export function Toolbar({ onOpenPalette, onOpenSettings, onOpenLibrary, libraryC
     if (!currentProjectId) return;
     exportWorkflow({ name: currentProjectName, nodes, edges: useFlowStore.getState().edges });
     pushToast(t('toast.workflowExported'), 'success');
+  }
+
+  // [F7] 分享链接:当前工作流编码进 URL hash,复制到剪贴板
+  async function handleShare() {
+    if (!currentProjectId) return;
+    try {
+      const url = encodeShareUrl({ name: currentProjectName, nodes, edges: useFlowStore.getState().edges });
+      await navigator.clipboard.writeText(url);
+      // 超长链接在聊天工具里可能被截断,提示改用文件导出
+      if (url.length > 30000) {
+        pushToast(t('toast.shareTooLong'), 'info');
+      } else {
+        pushToast(t('toast.shareCopied'), 'success');
+      }
+    } catch {
+      pushToast(t('toast.shareFailed'), 'error');
+    }
   }
 
   const nodeCount = nodes.length;
@@ -176,6 +193,18 @@ export function Toolbar({ onOpenPalette, onOpenSettings, onOpenLibrary, libraryC
             aria-label={t('toolbar.export')}
           >
             ↓
+          </button>
+
+          {/* [F7] 分享链接:URL hash 编码工作流,零后端 */}
+          <button
+            onClick={handleShare}
+            disabled={nodeCount === 0}
+            className="touch-target-44 flex items-center justify-center rounded border px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors disabled:opacity-30"
+            style={{ borderColor: 'var(--c-line)', color: 'var(--c-text-dim)' }}
+            title={t('toolbar.share')}
+            aria-label={t('toolbar.share')}
+          >
+            ⇗
           </button>
 
           <button

@@ -40,6 +40,7 @@ const en = {
   'toolbar.clearConfirm': 'Clear the entire canvas?',
   'toolbar.addNode': 'Add Node',
   'toolbar.export': 'Export Workflow',
+  'toolbar.share': 'Copy share link',
   'toolbar.archive': 'Gallery',
   'toolbar.archiveCount': 'items',
   'toolbar.undo': 'Undo',
@@ -169,6 +170,7 @@ const en = {
   'toast.workflowSaved': 'Workflow saved',
   'toast.workflowExported': 'Workflow exported',
   'toast.workflowImported': 'Workflow "{name}" imported',
+  'dashboard.shareImportConfirm': 'Import shared workflow "{name}"?',
   'toast.importFailed': 'Import failed: invalid format',
   'toast.projectCreated': 'Project created',
   'toast.projectDeleted': 'Project deleted',
@@ -185,6 +187,9 @@ const en = {
   'toast.redoBlockedWhileRunning': 'Cannot redo while nodes are running (wait for completion)',
   'toast.videoRateLimit': 'Video rate-limited: auto-spacing to {interval}s/node to avoid RPM limits',
   'toast.multipleDownstream': 'Multiple downstream types detected; using the first. Consider setting the target manually',
+  'toast.shareCopied': 'Share link copied — anyone opening it can import the workflow',
+  'toast.shareTooLong': 'Link copied (very long; if truncated, use ↓ file export instead)',
+  'toast.shareFailed': 'Copy failed; use ↓ file export instead',
 
   // Archive panel
   'archive.title': 'Gallery',
@@ -200,6 +205,15 @@ const en = {
   'archive.delete': 'Delete',
   'archive.deleteConfirm': 'Delete this file from local cache? Nodes referencing it will show broken images.',
   'archive.deleteFailed': 'Delete failed, please retry',
+
+  // Batch ops / subgraph templates
+  'batch.saveTemplate': 'Save as template',
+  'batch.templateNamePrompt': 'Template name',
+  'batch.templateNameDefault': 'My template',
+  'batch.templateSaved': 'Template saved; press / to insert',
+  'batch.templateSaveFailed': 'Failed to save template',
+  'palette.myTemplates': 'MY TEMPLATES',
+  'palette.deleteTemplate': 'Delete template',
 
   // Global gallery (/gallery)
   'gallery.title': 'Gallery',

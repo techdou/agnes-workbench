@@ -40,6 +40,7 @@ const zh = {
   'toolbar.clearConfirm': '清空整个画布?',
   'toolbar.addNode': '添加节点',
   'toolbar.export': '导出工作流',
+  'toolbar.share': '复制分享链接',
   'toolbar.archive': '画廊',
   'toolbar.archiveCount': '个作品',
   'toolbar.undo': '撤销',
@@ -169,6 +170,7 @@ const zh = {
   'toast.workflowSaved': '工作流已保存',
   'toast.workflowExported': '工作流已导出',
   'toast.workflowImported': '工作流「{name}」已导入',
+  'dashboard.shareImportConfirm': '导入分享的工作流「{name}」?',
   'toast.importFailed': '导入失败:格式不正确',
   'toast.projectCreated': '项目已创建',
   'toast.projectDeleted': '项目已删除',
@@ -185,6 +187,9 @@ const zh = {
   'toast.redoBlockedWhileRunning': '节点运行中,暂不可重做(等运行结束)',
   'toast.videoRateLimit': '视频节点限流:已自动间隔至 {interval}s/个,避免触发 RPM 限制',
   'toast.multipleDownstream': '检测到多个下游类型,已用第一个。建议手动指定扩写目标',
+  'toast.shareCopied': '分享链接已复制,发给任何人打开即可导入',
+  'toast.shareTooLong': '链接已复制(较长,如被截断请改用 ↓ 导出文件分享)',
+  'toast.shareFailed': '复制失败,请改用 ↓ 导出文件分享',
 
   // 归档面板
   'archive.title': '画廊',
@@ -200,6 +205,15 @@ const zh = {
   'archive.delete': '删除',
   'archive.deleteConfirm': '从本地缓存删除该文件?画布上引用它的节点会显示裂图。',
   'archive.deleteFailed': '删除失败,请重试',
+
+  // 批量操作/子图模板
+  'batch.saveTemplate': '存为模板',
+  'batch.templateNamePrompt': '模板名称',
+  'batch.templateNameDefault': '我的模板',
+  'batch.templateSaved': '模板已保存,按 / 可插入',
+  'batch.templateSaveFailed': '模板保存失败',
+  'palette.myTemplates': '我的模板',
+  'palette.deleteTemplate': '删除模板',
 
   // 全局画廊(/gallery)
   'gallery.title': '画廊',

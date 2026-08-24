@@ -17,6 +17,7 @@ import {
 import '@xyflow/react/dist/style.css';
 
 import { useFlowStore } from '@/lib/store';
+import { saveTemplate } from '@/lib/db';
 import { NODE_ACCENT } from '@/lib/node-metadata';
 import { useSettings } from '@/lib/settings';
 import { useTranslation } from '@/lib/i18n';
@@ -181,6 +182,35 @@ function FlowCanvasInner() {
   const selectedNodes = nodes.filter((n) => n.selected);
   const selectedCount = selectedNodes.length;
   const selectedIds = selectedNodes.map((n) => n.id);
+
+  // [F6] 框选节点存为子图模板(含内部连线),按 / 可重复插入
+  async function saveSelectionAsTemplate() {
+    if (selectedIds.length === 0) return;
+    const name = prompt(t('batch.templateNamePrompt'), t('batch.templateNameDefault'));
+    if (!name) return;
+    const idSet = new Set(selectedIds);
+    const all = useFlowStore.getState();
+    const subNodes = all.nodes
+      .filter((n) => idSet.has(n.id))
+      .map((n) => ({ ...n, selected: false }));
+    const subEdges = all.edges
+      .filter((e) => idSet.has(e.source) && idSet.has(e.target))
+      .map((e) => ({ ...e, selected: false }));
+    try {
+      const { genId } = await import('@/lib/store');
+      await saveTemplate({
+        id: genId('tpl'),
+        name: name.trim(),
+        nodes: subNodes,
+        edges: subEdges,
+        createdAt: new Date().toISOString(),
+      });
+      pushToast(t('batch.templateSaved'), 'success');
+    } catch (e) {
+      console.error('保存模板失败:', e);
+      pushToast(t('batch.templateSaveFailed'), 'error');
+    }
+  }
 
   // [H9] Delete 删除 + Ctrl/Cmd+Enter 运行选中节点 + / 唤起 Command Palette
   const onKeyDown = useCallback(
@@ -471,6 +501,7 @@ function FlowCanvasInner() {
               pushToast(t('toast.runningAll', { count: selectedIds.length }), 'info');
             }} icon="▶" label={t('toolbar.runSelected')} />
             <BatchButton onClick={() => duplicateNodes(selectedIds)} icon="⧉" label={t('batch.duplicate')} />
+            <BatchButton onClick={saveSelectionAsTemplate} icon="◈" label={t('batch.saveTemplate')} />
             <BatchButton
               onClick={() => {
                 if (selectedCount >= 3 && !confirm(t('batch.deleteConfirm', { count: selectedCount }))) return;

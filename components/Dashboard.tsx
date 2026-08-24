@@ -8,7 +8,7 @@ import { useFlowStore } from '@/lib/store';
 import { useSettings } from '@/lib/settings';
 import { useTranslation } from '@/lib/i18n';
 import { useToast } from '@/lib/useToast';
-import { importWorkflow } from '@/lib/workflow-io';
+import { importWorkflow, decodeShareHash } from '@/lib/workflow-io';
 import { TEMPLATES, type WorkflowTemplate } from '@/lib/templates';
 import { ProjectCard } from './ProjectCard';
 import { SettingsModal } from './SettingsModal';
@@ -31,9 +31,43 @@ export function Dashboard() {
       await loadSettings();
       await refresh();
       setLoading(false);
+      // [F7] 分享链接导入:URL hash 带 #wf=<base64> 时弹确认导入
+      await maybeImportShared();
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 分享链接落地:解码 + 确认 + 建项目 + 跳画布;无论成败都清掉 hash(避免刷新重复弹)
+  async function maybeImportShared() {
+    const result = decodeShareHash();
+    history.replaceState(null, '', location.pathname + location.search);
+    if (!result) return;
+    if (!result.ok || !result.project) {
+      pushToast(result.error || t('toast.importFailed'), 'error');
+      return;
+    }
+    if (!window.confirm(t('dashboard.shareImportConfirm', { name: result.project.name }))) return;
+    try {
+      const { genId } = await import('@/lib/store');
+      const id = genId('proj');
+      const now = new Date().toISOString();
+      const project: Project = {
+        id,
+        name: result.project.name,
+        nodes: result.project.nodes,
+        edges: result.project.edges,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await saveProject(project);
+      for (const w of result.warnings || []) pushToast(w, 'info');
+      pushToast(t('toast.workflowImported', { name: project.name }), 'success');
+      router.push(`/canvas/${id}`);
+    } catch (e) {
+      console.error('分享链接导入失败:', e);
+      pushToast(t('toast.importFailed'), 'error');
+    }
+  }
 
   async function refresh() {
     const all = await getAllProjects();

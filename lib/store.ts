@@ -433,6 +433,8 @@ interface FlowState {
   cancelRunAll: () => void;
   // 断开节点所有连线(给右键菜单用,走 action 才能触发 autosave)
   disconnectNode: (id: string) => void;
+  // [F6] 插入子图模板:id 重映射 + 整体平移到目标中心(视口中心)
+  insertTemplate: (tplNodes: Node[], tplEdges: Edge[], center: { x: number; y: number }) => void;
 }
 
 // [C3] 运行中的节点控制器:节点ID → 取消函数
@@ -831,6 +833,47 @@ export const useFlowStore = create<FlowState>()(
   // [MEDIUM] 断开节点所有连线(走 action 触发 autosave)
   disconnectNode: (id) => {
     set({ edges: get().edges.filter((e) => e.source !== id && e.target !== id) });
+    scheduleAutoSave();
+  },
+
+  // [F6] 插入子图模板:全部节点重新生成 id(避免与画布冲突),内部连线按映射重建;
+  // 整体平移让模板包围盒中心落在给定中心点;节点状态重置为 idle
+  insertTemplate: (tplNodes, tplEdges, center) => {
+    const { nodes, edges } = get();
+    if (tplNodes.length === 0) return;
+
+    // 包围盒 → 平移量
+    const xs = tplNodes.map((n) => n.position.x);
+    const ys = tplNodes.map((n) => n.position.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const dx = center.x - (minX + maxX) / 2;
+    const dy = center.y - (minY + maxY) / 2;
+
+    const oldToNew = new Map<string, string>();
+    const newNodes: Node[] = tplNodes.map((n) => {
+      const newId = genId(n.type || 'node');
+      oldToNew.set(n.id, newId);
+      return {
+        ...n,
+        id: newId,
+        position: { x: n.position.x + dx, y: n.position.y + dy },
+        data: { ...n.data, status: 'idle' as const, error: undefined },
+        selected: false,
+      };
+    });
+    const newEdges: Edge[] = tplEdges
+      .filter((e) => oldToNew.has(e.source) && oldToNew.has(e.target))
+      .map((e) => ({
+        ...e,
+        id: genId('edge'),
+        source: oldToNew.get(e.source)!,
+        target: oldToNew.get(e.target)!,
+        selected: false,
+      }));
+    set({ nodes: [...nodes, ...newNodes], edges: [...edges, ...newEdges] });
     scheduleAutoSave();
   },
 }),

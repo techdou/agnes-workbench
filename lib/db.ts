@@ -22,6 +22,8 @@ export interface Project {
 
 const projectsStore = createStore('phosphor-projects', 'kv');
 const settingsStore = createStore('phosphor-settings', 'kv');
+// [F6] 用户子图模板:框选节点存为可复用模板,Command Palette 插入
+const templatesStore = createStore('phosphor-templates', 'kv');
 
 // ---------- 项目 CRUD ----------
 
@@ -59,6 +61,34 @@ export async function loadSettings<T>(): Promise<T | undefined> {
 
 export async function saveSettings<T>(settings: T): Promise<void> {
   await set(SETTINGS_KEY, settings, settingsStore);
+}
+
+// ---------- [F6] 用户子图模板 ----------
+
+export interface UserTemplate {
+  id: string;
+  name: string;
+  nodes: Node[];
+  edges: Edge[];
+  createdAt: string;
+}
+
+export async function listTemplates(): Promise<UserTemplate[]> {
+  const all = await entries(templatesStore);
+  const templates: UserTemplate[] = [];
+  for (const [, v] of all) {
+    if (v) templates.push(v as UserTemplate);
+  }
+  templates.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return templates;
+}
+
+export async function saveTemplate(tpl: UserTemplate): Promise<void> {
+  await set(tpl.id, tpl, templatesStore);
+}
+
+export async function deleteTemplate(id: string): Promise<void> {
+  await del(id, templatesStore);
 }
 
 // 导出 store 实例(给 zustand persist 的自定义 storage 用)
