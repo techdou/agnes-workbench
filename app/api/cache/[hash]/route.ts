@@ -1,8 +1,11 @@
-// 缓存代理:GET 按 hash 取本地文件,PATCH 切换收藏
+// 缓存代理:GET 按 hash 取本地文件(流式 + Range),PATCH 切换收藏
 // (POST 缓存提交已统一到 /api/cache/item)
 import { NextRequest, NextResponse } from 'next/server';
 import { getEntryByHash, setFavorited, LIBRARY_DIR, assertSafeLocalPath } from '@/lib/cache';
-import fs from 'fs/promises';
+import { isSameOrigin, sameOriginReject } from '@/lib/http-guards';
+import { Readable } from 'stream';
+import { createReadStream } from 'fs';
+import fsp from 'fs/promises';
 import path from 'path';
 
 const MIME: Record<string, string> = {
@@ -16,7 +19,16 @@ const MIME: Record<string, string> = {
   '.mov': 'video/quicktime',
 };
 
+const CACHE_HEADERS = {
+  'Cache-Control': 'public, max-age=31536000, immutable',
+  'Accept-Ranges': 'bytes',
+  'X-Content-Type-Options': 'nosniff',
+} as const;
+
 // GET /api/cache/[hash] —— 返回缓存的文件;?meta=1 返回 metadata(含 favorited)
+// [Perf] 流式返回(fs.createReadStream → Web ReadableStream):
+// 之前 fs.readFile 把最大 200MB 的视频整个 buffer 进内存,并发看几个大视频
+// 就是数百 MB 内存尖峰;流式 + Range 后 <video> 拖进度条只拉所需分片。
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ hash: string }> }
@@ -45,46 +57,67 @@ export async function GET(
       return NextResponse.json({ error: '非法路径' }, { status: 400 });
     }
 
-    const buf = await fs.readFile(fullPath);
+    const stat = await fsp.stat(fullPath);
     const ext = path.extname(entry.localPath).toLowerCase();
     const mime = MIME[ext] || 'application/octet-stream';
-    return new NextResponse(buf, {
+
+    // Range 支持:bytes=start-end / bytes=start- / bytes=-suffix
+    const rangeHeader = req.headers.get('range');
+    if (rangeHeader) {
+      const m = rangeHeader.match(/bytes=(\d*)-(\d*)/);
+      if (m && (m[1] || m[2])) {
+        let start = m[1] ? parseInt(m[1], 10) : 0;
+        let end = m[2] ? parseInt(m[2], 10) : stat.size - 1;
+        // suffix 形式(bytes=-N:最后 N 字节)
+        if (!m[1] && m[2]) start = Math.max(0, stat.size - parseInt(m[2], 10));
+        end = Math.min(end, stat.size - 1);
+        if (start > end || start >= stat.size) {
+          return new NextResponse(null, {
+            status: 416,
+            headers: { 'Content-Range': `bytes */${stat.size}` },
+          });
+        }
+        const stream = Readable.toWeb(
+          createReadStream(fullPath, { start, end })
+        ) as unknown as ReadableStream;
+        return new NextResponse(stream, {
+          status: 206,
+          headers: {
+            ...CACHE_HEADERS,
+            'Content-Type': mime,
+            'Content-Length': String(end - start + 1),
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+          },
+        });
+      }
+    }
+
+    const stream = Readable.toWeb(
+      createReadStream(fullPath)
+    ) as unknown as ReadableStream;
+    return new NextResponse(stream, {
       headers: {
+        ...CACHE_HEADERS,
         'Content-Type': mime,
-        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Content-Length': String(stat.size),
       },
     });
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return NextResponse.json({ error: msg }, { status: 500 });
+    // fs 错误消息带内部绝对路径,不透传给客户端;完整错误进服务端日志
+    console.error('[cache GET] 读取缓存文件失败:', e);
+    return NextResponse.json({ error: '读取缓存文件失败' }, { status: 500 });
   }
 }
 
 // PATCH /api/cache/[hash] —— 切换收藏状态
 // body: { favorited: boolean }
-// [H3] 同源校验:拒绝跨站请求(防 CSRF),main 无用户系统无法做登录态校验,
-// 至少挡住别的域名构造的简单 POST。Fetch API 默认带 same-origin credentials,
-// 正常前端调用会自动通过。
-function isSameOrigin(req: NextRequest): boolean {
-  const origin = req.headers.get('origin');
-  const host = req.headers.get('host');
-  if (!origin || !host) return false;
-  try {
-    const u = new URL(origin);
-    return u.host === host;
-  } catch {
-    return false;
-  }
-}
-
+// [H3+S] 同源校验(共享 lib/http-guards):拒绝跨站构造的请求(CSRF 防护)
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ hash: string }> }
 ) {
   try {
-    if (!isSameOrigin(req)) {
-      return NextResponse.json({ error: '跨站请求被拒绝' }, { status: 403 });
-    }
+    if (!isSameOrigin(req)) return sameOriginReject();
     const { hash } = await params;
     if (!/^[0-9a-f]{1,32}$/.test(hash)) {
       return NextResponse.json({ error: '非法 hash' }, { status: 400 });

@@ -7,9 +7,11 @@ import {
   type CallContext,
 } from '@/lib/agnes';
 import { resolveLocalImages } from '@/lib/cache';
+import { isSameOrigin, sameOriginReject } from '@/lib/http-guards';
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isSameOrigin(req)) return sameOriginReject();
     const apiKey = req.headers.get('X-Agnes-Key');
     const body = await req.json();
     const {
@@ -47,7 +49,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `未知 mode: ${mode}` }, { status: 400 });
     }
 
-    return NextResponse.json(result);
+    // raw 不回传:客户端只用 videoId/id/status,完整响应体积大且可能含 b64
+    return NextResponse.json({
+      videoId: result.videoId,
+      taskId: result.taskId,
+      id: result.id,
+      status: result.status,
+    });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     const statusCode = (e as { statusCode?: number }).statusCode || 500;

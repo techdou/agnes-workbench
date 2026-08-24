@@ -1,9 +1,11 @@
 // 缓存条目:接收 JSON body {url, type, prompt, projectId},下载到本地,返回同源 URL
 import { NextRequest, NextResponse } from 'next/server';
 import { cacheExternalUrl } from '@/lib/cache';
+import { isSameOrigin, sameOriginReject } from '@/lib/http-guards';
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isSameOrigin(req)) return sameOriginReject();
     const body = await req.json();
     const { url, type, prompt, projectId } = body as {
       url: string;

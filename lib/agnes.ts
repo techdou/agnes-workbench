@@ -61,8 +61,18 @@ async function requestJson<T = AgnesJson>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const body = payload ? JSON.stringify(payload) : undefined;
+    // [S-HIGH] baseUrl 覆盖安全规则:
+    //   env AGNES_API_KEY 是服务端资产,使用它的请求不允许被请求参数指定上游地址,
+    //   否则恶意网页可让本地 dev 服务端把 env key 发到任意 URL。
+    //   自带 key(X-Agnes-Key)的请求不受限 —— 自建网关用户自带 key 自己负责。
+    if (baseUrlOverride && !apiKeyOverride) {
+      throw new Error('使用服务端 env API Key 时,不允许请求级 baseUrl 覆盖(请在服务端配置 AGNES_BASE_URL)');
+    }
     // [H2] Base URL 容错:用户可能填了末尾 / 或 /v1,统一处理避免 /v1/v1/ 重复
     let baseUrl = baseUrlOverride || BASE_URL;
+    if (!/^https?:\/\//i.test(baseUrl)) {
+      throw new Error(`baseUrl 仅允许 http(s) 协议,当前 ${baseUrl}`);
+    }
     if (baseUrl.endsWith('/')) baseUrl = baseUrl.slice(0, -1);
     if (baseUrl.endsWith('/v1')) baseUrl = baseUrl.slice(0, -3);
     const resp = await fetch(`${baseUrl}${path}`, {
