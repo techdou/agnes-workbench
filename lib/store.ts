@@ -949,6 +949,8 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
       const d = target.data as {
         prompt?: string; numFrames?: number; frameRate?: number;
         width?: number; height?: number;
+        seed?: number; negativePrompt?: string;      // [F4]
+        videoId?: string; resultUrl?: string;        // [F3] 断点恢复用
       };
       // 自动拼接:未被 @ 引用的上游文本 + 用户手输 prompt(而非二选一丢弃)
       const rawPrompt = d.prompt || '';
@@ -959,6 +961,9 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
         frameRate: d.frameRate ?? settings.defaultVideoFps,
         width: d.width ?? settings.defaultVideoWidth,
         height: d.height ?? settings.defaultVideoHeight,
+        // [F4] seed/负面词透传(留空不传,上游按随机/无处理)
+        ...(d.seed != null ? { seed: d.seed } : {}),
+        ...(d.negativePrompt ? { negativePrompt: d.negativePrompt } : {}),
       };
 
       // 先只解析 rawPrompt(用户手输部分),避免 autoText 里的字面 {@xxx} 被误解析
@@ -998,14 +1003,40 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
         };
       }
 
-      // [C1+F2] 视频 RPM 统一闸门:所有创建路径共享 65s 间隔(可被取消中断等待)
-      await ensureVideoSlot(() => cancelled);
-      if (cancelled) return;
-      const created = await callVideoCreate(createBody, signal);
-      if (cancelled) return;
-      const videoId = created.videoId || created.id;
-      if (!videoId) throw new Error(t('error.videoCreateFailed'));
-      updateNodeData(id, { videoId, progress: 0 });
+      // [F3] 断点恢复:已有 videoId 且无结果 → 先查旧任务状态,不重复创建。
+      // Agnes 视频 RPM≈1/分钟,刷新页面后重跑等于白丢一个任务名额(旧的还在云端排队)。
+      // 三种情况:completed → 直接取 URL 完成;仍在跑 → 续接轮询;
+      // failed/查询失败 → 落到下面正常新建。
+      let videoId: string | undefined;
+      if (d.videoId && !d.resultUrl) {
+        try {
+          const st = await callVideoStatus(d.videoId, signal);
+          if (cancelled) return;
+          if (st.status === 'completed' && st.url) {
+            const cachedDone = await cacheUrl(st.url, 'video', prompt, projectIdSnapshot);
+            if (cancelled) return;
+            updateNodeData(id, { resultUrl: st.url, cachedUrl: cachedDone, status: 'done', progress: 100 });
+            return;
+          }
+          if (st.status !== 'failed') {
+            videoId = d.videoId; // 排队/生成中:续接轮询
+            updateNodeData(id, { videoId, progress: typeof st.progress === 'number' ? st.progress : 0 });
+          }
+        } catch {
+          // 查询失败(网络抖动/任务已过期):走新建,不阻断
+        }
+      }
+
+      if (!videoId) {
+        // [C1+F2] 视频 RPM 统一闸门:所有创建路径共享 65s 间隔(可被取消中断等待)
+        await ensureVideoSlot(() => cancelled);
+        if (cancelled) return;
+        const created = await callVideoCreate(createBody, signal);
+        if (cancelled) return;
+        videoId = created.videoId || created.id;
+        if (!videoId) throw new Error(t('error.videoCreateFailed'));
+        updateNodeData(id, { videoId, progress: 0 });
+      }
 
       // [C3+M10] 轮询:指数退避 + 取消检查
       const result = await pollVideo(videoId, id, () => cancelled, signal);

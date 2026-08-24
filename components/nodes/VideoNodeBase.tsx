@@ -66,6 +66,8 @@ export function VideoNodeBase({ id, data, config }: VideoNodeBaseProps) {
         frameRate={data.frameRate ?? 24}
         width={data.width}
         height={data.height}
+        seed={data.seed}
+        negativePrompt={data.negativePrompt}
         onChange={(p) => update(id, p)}
       />
       <VideoProgress progress={data.progress} status={data.status} />
