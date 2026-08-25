@@ -219,10 +219,11 @@ agnes-workbench/
 │       │   ├── video/                #   视频(创建 + 状态轮询)
 │       │   └── models/               #   模型列表(GET /v1/models)
 │       ├── cache/                    # 本地缓存代理
-│       │   ├── [hash]/route.ts       #   GET 文件 + PATCH 收藏切换
+│       │   ├── [hash]/route.ts       #   GET 文件(流式+Range) + PATCH 收藏 + DELETE 删除
 │       │   └── item/route.ts         #   POST 缓存新 URL
 │       ├── gallery/route.ts          # 全局画廊(★ 收藏列表)
-│       ├── upload/                   # 图片上传
+│       ├── storage/route.ts          # 存储管理(统计 + 清理未收藏)
+│       ├── upload/                   # 图片上传(魔数校验)
 │       └── library/                  # 项目级画廊列表
 ├── components/
 │   ├── Dashboard.tsx                 # 项目列表
@@ -241,22 +242,25 @@ agnes-workbench/
 │   └── nodes/                        # 节点组件
 │       ├── NodeShell.tsx             #   节点外壳(双主题)
 │       ├── VideoNodeBase.tsx         #   视频节点基类
+│       ├── VideoParams.tsx           #   视频参数(帧数/分辨率/seed/负面词)
 │       ├── FavoriteButton.tsx        #   结果区 ☆/★ 收藏按钮
+│       ├── ResultGallery.tsx         #   批量生图结果网格(点选主图)
 │       └── ...
 ├── lib/
-│   ├── store.ts                      # Zustand 状态 + 执行引擎 + runAll 限流
+│   ├── store.ts                      # Zustand 状态 + 执行引擎(分层并行 + RPM 闸门 + 断点恢复)
 │   ├── agnes.ts                      # Agnes API 客户端(动态模型 + 中文翻译)
-│   ├── cache.ts                      # 缓存管理(SSRF + DNS rebinding 防护 + 收藏 + filterAndSortEntries 纯函数)
+│   ├── cache.ts                      # 缓存管理(SSRF/DNS 防护 + 原子写 + 流式下载 + 存储统计)
+│   ├── http-guards.ts                # 同源校验(CSRF 防护,生成/写入路由共用)
 │   ├── prompt-templates.ts           # 结构化扩写模板
 │   ├── prompt-resolve.ts             # @引用解析(图片+文本) + prompt 自动拼接 + 目标检测
 │   ├── settings.ts                   # 全局设置
-│   ├── db.ts                         # IndexedDB 存储
+│   ├── db.ts                         # IndexedDB 存储(项目 + 子图模板)
 │   ├── i18n.ts + dictionaries/       # 国际化(zh/en)
 │   ├── node-metadata.ts              # 节点元数据(统一定义)
-│   ├── workflow.ts                   # 拓扑排序 + 上游输出收集
-│   ├── workflow-io.ts                # 导入导出
+│   ├── workflow.ts                   # 拓扑排序/分层 + 环检测 + 上游输出收集
+│   ├── workflow-io.ts                # 导入导出 + 分享链接编解码 + 导入校验
 │   ├── templates.ts                  # 工作流模板
-│   └── __tests__/                    # 单元测试(72 个)
+│   └── __tests__/                    # 单元测试(83 个)
 └── public/                           # 静态资源(截图)
 ```
 
@@ -302,7 +306,7 @@ npm run build && npm start
 
 ### Vercel
 
-1. [vercel.com](vercel.com) → Import → 选 `techdou/agnes-workbench`
+1. [vercel.com](https://vercel.com) → Import → 选 `techdou/agnes-workbench`
 2. Environment Variables 添加 `AGNES_API_KEY`
 3. Deploy(`vercel.json` 已配置香港节点)
 
