@@ -214,13 +214,6 @@ export const useSettings = create<SettingsState>((set, get) => ({
   },
 }));
 
-// ---------- 便捷读取(非组件环境) ----------
-
-// 注意:多用户后 API Key 从用户加密存储(DB)读取,不再走 env
-// 删除了 getApiKey() 死代码:它返回 process.env.AGNES_API_KEY,
-// 多用户场景下这是部署者私钥,不该暴露给请求者
-
-export function getBaseUrl(): string {
-  const s = useSettings.getState().settings;
-  return s.baseUrl || process.env.AGNES_BASE_URL || 'https://apihub.agnes-ai.com';
-}
+// 注:服务端 API key 的读取在 route 层(multi-user 为用户加密存储/DB,单机为请求头 X-Agnes-Key + env 兜底)。
+// 客户端 bundle 读不到 process.env.AGNES_API_KEY(Next 只注入 NEXT_PUBLIC_ 前缀),
+// 此前的 getApiKey/getBaseUrl 是无效死代码,已删除;multi-user 下 env key 更是部署者私钥,绝不暴露给请求者。

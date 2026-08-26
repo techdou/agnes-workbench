@@ -4,9 +4,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { textToImage, imageToImage, type CallContext } from '@/lib/agnes';
 import { resolveLocalImages, assertSafeExternalUrl } from '@/lib/cache';
 import { getUserContext } from '@/lib/user-key';
+import { isSameOrigin, sameOriginReject } from '@/lib/http-guards';
 
 export async function POST(req: NextRequest) {
   try {
+    // 同源校验(CSRF 防护)在前,登录鉴权在后
+    if (!isSameOrigin(req)) return sameOriginReject();
     const ctx0 = await getUserContext();
     if (!ctx0) {
       return NextResponse.json({ error: '未登录或账号已禁用' }, { status: 401 });
@@ -18,6 +21,10 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { mode, prompt, size, inputImageUrls, imageModel, baseUrl, autoTranslate } = body;
     if (!prompt) return NextResponse.json({ error: 'prompt 必填' }, { status: 400 });
+    // mode 白名单(与 video/create 对齐):拼错直接 400,不静默走文生图丢参考图
+    if (mode !== undefined && mode !== 'text-to-image' && mode !== 'image-to-image') {
+      return NextResponse.json({ error: `未知 mode: ${mode}` }, { status: 400 });
+    }
 
     // SSRF:用户可控的 baseUrl 必须在 Agnes 域名白名单内 + DNS 预解析
     if (baseUrl) await assertSafeExternalUrl(baseUrl);
@@ -44,7 +51,8 @@ export async function POST(req: NextRequest) {
     } else {
       result = await textToImage(prompt, size || '1024x768', ctx);
     }
-    return NextResponse.json(result);
+    // raw(完整上游响应)不回传:上游忽略 response_format 返回 b64 时体积翻倍,客户端只用 urls
+    return NextResponse.json({ urls: result.urls });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     const statusCode = (e as { statusCode?: number }).statusCode || 500;

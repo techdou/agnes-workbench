@@ -3,9 +3,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cacheExternalUrl } from '@/lib/cache';
 import { requireUser, isAuthError } from '@/lib/auth-guard';
+import { isSameOrigin, sameOriginReject } from '@/lib/http-guards';
 
 export async function POST(req: NextRequest) {
   try {
+    // 同源校验(CSRF 防护)在前,鉴权在后
+    if (!isSameOrigin(req)) return sameOriginReject();
     const session = await requireUser();
     if (isAuthError(session)) return session;
 

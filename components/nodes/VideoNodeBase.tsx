@@ -5,6 +5,7 @@
 import { useFlowStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 import { NodeShell, NodeLabel } from './NodeShell';
+import { FavoriteButton } from './FavoriteButton';
 import { NodeMentionInput } from '@/components/NodeMentionInput';
 import { VideoParams, VideoProgress } from './VideoParams';
 import type { VideoNodeData } from '@/lib/types';
@@ -65,19 +66,35 @@ export function VideoNodeBase({ id, data, config }: VideoNodeBaseProps) {
         frameRate={data.frameRate ?? 24}
         width={data.width}
         height={data.height}
+        seed={data.seed}
+        negativePrompt={data.negativePrompt}
         onChange={(p) => update(id, p)}
       />
       <VideoProgress progress={data.progress} status={data.status} />
+      {/* [F8] 视频 RPM 队列倒计时:多视频排队时告知"为什么还没开始" */}
+      {data.status === 'running' && data.slotWaitSec != null && data.slotWaitSec > 0 && (
+        <p
+          className="mt-1 text-center font-mono text-[9px] tracking-wider flicker"
+          style={{ color: 'var(--c-amber)' }}
+        >
+          ⏳ {t('node.slotWait', { sec: data.slotWaitSec })}
+        </p>
+      )}
       {data.cachedUrl && (
-        <video
-          src={data.cachedUrl}
-          controls
-          className="mt-1 max-h-40 w-full rounded border"
-          style={{
-            borderColor: 'color-mix(in srgb, var(--c-amber) 30%, transparent)',
-            boxShadow: '0 0 12px var(--c-bg-glow-1)',
-          }}
-        />
+        <>
+          <video
+            src={data.cachedUrl}
+            controls
+            className="mt-1 max-h-40 w-full rounded border"
+            style={{
+              borderColor: 'color-mix(in srgb, var(--c-amber) 30%, transparent)',
+              boxShadow: '0 0 12px var(--c-bg-glow-1)',
+            }}
+          />
+          <div className="flex justify-end">
+            <FavoriteButton cachedUrl={data.cachedUrl} />
+          </div>
+        </>
       )}
     </NodeShell>
   );

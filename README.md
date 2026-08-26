@@ -2,11 +2,11 @@
 
 > 基于 [Agnes AI](https://agnes-ai.com) 全模态 API 的节点式创作工作台 · ComfyUI 风格连线画布
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-amber.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org)
 [![React Flow](https://img.shields.io/badge/@xyflow/react-12-blue)](https://reactflow.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)](https://www.typescriptlang.org/)
-[![Vitest](https://img.shields.io/badge/Tests-70%20passed-brightgreen)](lib/__tests__/)
+[![Vitest](https://img.shields.io/badge/Tests-83%20passed-brightgreen)](lib/__tests__/)
 [![CI](https://github.com/techdou/agnes-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/techdou/agnes-workbench/actions/workflows/ci.yml)
 
 通过拖拽节点、连线编排,一句话驱动 Agnes 的文本、图片、视频全模态生成能力。支持项目管理、工作流导入导出、多图参考融合、结构化 prompt 扩写（英文/中文输出可选）、★ 全局画廊收藏、移动端触屏适配、撤销/重做、中英双语、多用户隔离 + 管理后台。
@@ -64,12 +64,14 @@
 
 实现上只切换模板里的"输出语言"指令(单次 LLM 调用),结构化视觉描述方法论不变;扩写后的 prompt 直接写进 `text` 字段,传给下游节点。
 
-### @节点引用(多图精确指定)
+### Prompt 组装:自动拼接 + @节点引用
 
-图生图/图生视频的 prompt 框输入 `@` → 弹出已连线的上游节点列表(带缩略图)→ 选中插入 `{@节点id}`。运行时:
-- 系统解析 `{@xxx}`,按引用顺序提取图片 URL
-- 安全限制:只能引用通过连线连到当前节点的上游节点
-- prompt 里的 `{@xxx}` 替换成自然语言("the first reference image"),图片走 API 的 image 数组
+**自动拼接** — 连到当前节点的上游文本节点,其内容会自动拼进 prompt(按节点 x 坐标从左到右排序),与 prompt 框里手输的内容合并生效,无需手动复制粘贴。
+
+**@引用** — prompt 框输入 `@` → 弹出已连线的上游节点列表(图片节点带缩略图,文本节点带 ❝ 预览)→ 选中插入 `{@节点id}`。运行时:
+- **图片节点** — 按引用顺序提取图片 URL,走 API 的 image 数组,prompt 里的 `{@xxx}` 替换成自然语言("the first reference image")
+- **文本节点** — `{@xxx}` 替换成该节点的文本内容
+- **安全限制** — 只能引用通过连线连到当前节点的上游节点;自动拼接段里的字面 `{@xxx}` 不会被误解析
 
 ### 画布交互
 
@@ -86,8 +88,8 @@
 
 ### 收藏与画廊
 
-- **项目级归档** — 右侧 `◈ ARCHIVE` 抽屉,按项目隔离,自动收集本画布所有生成结果
-- **★ 收藏** — 归档卡片右上角 ☆/★ 切换,乐观更新 + 失败回滚
+- **项目级画廊** — 画布页 header `◈ 画廊` 按钮(带作品数量徽标)打开侧滑面板,按项目隔离,自动收集本画布所有生成结果
+- **★ 节点结果区直接收藏** — 生成结果旁的 ☆/★ 按钮一键收藏,乐观更新 + 失败回滚;画廊面板里的卡片同样可切换
 - **全局画廊** — 首页顶栏 `★ Gallery` 入口,`/gallery` 独立路由跨项目聚合所有 ★ 内容,masonry 瀑布流,视频可点播放
 
 ### 移动端适配
@@ -103,9 +105,15 @@
 
 ### 其他
 
+- **批量生图** — 文生图/图生图节点可选 ×1/×2/×4 张并发生成,结果网格点选设为主图,全部自动进画廊
+- **seed 复现** — 视频节点高级参数支持 seed + 负面提示词(相同 seed 复现同一结果)
+- **视频断点恢复** — 刷新/重开页面后已有任务自动续接轮询,不重复创建(RPM 1/分钟下不浪费配额)
+- **Run All 并行调度** — 分层拓扑,同层无依赖节点并发(图片上限 3),视频节点统一 65s 闸门限流并在节点上显示 ⏳ 倒计时
+- **子图模板** — 框选节点 → 批量条 ◈ 存为模板 → `/` 命令面板"我的模板"一键插入(id 自动重映射)
+- **分享链接** — Toolbar ⇗ 把工作流编码进 URL hash 复制,打开链接确认即导入(零后端)
+- **存储管理** — 设置 → 存储:占用统计(图片/视频/上传/孤儿文件)、一键清理未收藏、画廊内单条删除
 - **中文 prompt 自动翻译** — 非英文提示词自动翻成英文再调 API
 - **本地永久缓存** — 生成结果下载到 `library/`,原 URL 过期也能访问
-- **Run All 限流** — 视频节点自动间隔 65s/个,避免触发 Agnes RPM 限制
 - **中英双语** — 设置面板一键切换,即时生效
 - **暗/亮双主题** — 磷光工作室风格,持久化,首屏防闪烁
 - **动态模型** — 设置面板拉取 Agnes 最新可用模型,支持自定义填入新模型名
@@ -189,7 +197,7 @@ npm run dev
 2. **画布** → 按 `/` 搜索添加节点,或从节点右侧 ● 拖到空白处弹出推荐
 3. **连线** — 拖拽节点右侧 ● 到下一个节点左侧 ●
 4. **运行** — 点节点底部 EXECUTE,自动先跑完上游
-5. **归档** — 右侧 ARCHIVE 查看本项目作品;点 ☆ 收藏 → 首页 ★ Gallery 看全部收藏
+5. **画廊** — 画布 header 点 `◈ 画廊` 查看本项目作品;结果旁点 ☆ 收藏 → 首页 ★ Gallery 看全部收藏
 
 ### 文本节点扩写 + 输出语言
 
@@ -236,7 +244,7 @@ npm run dev
 | 字体 | Fraunces + JetBrains Mono | 衬线 + 等宽,本地化 |
 | API | Agnes AI | OpenAI 兼容协议 |
 | 限流 | Upstash Redis(可选) | 注册接口分布式 Rate Limit,无配置时 fallback 内存 |
-| 测试 | Vitest | 70 个单测(8 个测试文件) |
+| 测试 | Vitest | 83 个单测(8 个测试文件) |
 
 **零 Python 依赖,全 TypeScript。**
 
@@ -283,7 +291,7 @@ agnes-workbench/
 │   ├── prisma.ts                     # Prisma Client 单例
 │   ├── rate-limit.ts                 # 分布式 Rate Limit(Redis 优先,内存 fallback)
 │   ├── prompt-templates.ts           # 结构化扩写模板
-│   ├── prompt-resolve.ts             # @引用解析 + 目标检测
+│   ├── prompt-resolve.ts             # @引用解析(图片+文本) + prompt 自动拼接 + 目标检测
 │   ├── settings.ts                   # 全局设置
 │   ├── db.ts                         # IndexedDB(前端项目状态缓存)
 │   ├── i18n.ts + dictionaries/       # 国际化(zh/en)
@@ -395,14 +403,15 @@ multi-user 分支需要额外的环境变量(`DATABASE_URL` / `AUTH_SECRET` / `E
 ## 🧪 测试
 
 ```bash
-npm test          # 跑全部 70 个单测
+npm test          # 跑全部 83 个单测
 npm run lint      # ESLint(0 error)
 npx tsc --noEmit  # 类型检查(0 error)
 ```
 
 测试覆盖(8 个测试文件):
 - `workflow.test.ts` — 拓扑排序、上游输出收集、环检测
-- `prompt-resolve.test.ts` — @引用解析、目标类型检测
+- `topological-sort.test.ts` — 执行顺序拓扑排序、**分层拓扑(并行调度)**、**连线环检测**
+- `prompt-resolve.test.ts` — @引用解析(图片/文本)、自动拼接、目标类型检测
 - `store.test.ts` — 节点推荐列表
 - `topological-sort.test.ts` — 环路检测抛错、菱形依赖、孤立节点
 - `agnes.test.ts` — 视频/图片 URL 提取(extractVideoUrl / extractImageUrls 回归)
@@ -412,4 +421,4 @@ npx tsc --noEmit  # 类型检查(0 error)
 
 ## 📝 License
 
-[MIT](LICENSE) © 2026 TechDou
+[Apache-2.0](LICENSE) © 2026 TechDou

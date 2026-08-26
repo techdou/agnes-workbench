@@ -7,18 +7,20 @@ import { useRouter } from 'next/navigation';
 import { useFlowStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 import { useToast } from '@/lib/useToast';
-import { exportWorkflow } from '@/lib/workflow-io';
+import { exportWorkflow, encodeShareUrl } from '@/lib/workflow-io';
 import { UserMenu } from '@/components/UserMenu';
 
 interface ToolbarProps {
   onOpenPalette: () => void;
   onOpenSettings: () => void;
+  onOpenLibrary: () => void;
+  libraryCount?: number;
   isTouchDevice?: boolean;
   multiSelectMode?: boolean;
   onToggleMultiSelect?: () => void;
 }
 
-export function Toolbar({ onOpenPalette, onOpenSettings, isTouchDevice, multiSelectMode, onToggleMultiSelect }: ToolbarProps) {
+export function Toolbar({ onOpenPalette, onOpenSettings, onOpenLibrary, libraryCount, isTouchDevice, multiSelectMode, onToggleMultiSelect }: ToolbarProps) {
   const t = useTranslation();
   const router = useRouter();
   const pushToast = useToast((s) => s.push);
@@ -59,6 +61,23 @@ export function Toolbar({ onOpenPalette, onOpenSettings, isTouchDevice, multiSel
     if (!currentProjectId) return;
     exportWorkflow({ name: currentProjectName, nodes, edges: useFlowStore.getState().edges });
     pushToast(t('toast.workflowExported'), 'success');
+  }
+
+  // [F7] 分享链接:当前工作流编码进 URL hash,复制到剪贴板
+  async function handleShare() {
+    if (!currentProjectId) return;
+    try {
+      const url = encodeShareUrl({ name: currentProjectName, nodes, edges: useFlowStore.getState().edges });
+      await navigator.clipboard.writeText(url);
+      // 超长链接在聊天工具里可能被截断,提示改用文件导出
+      if (url.length > 30000) {
+        pushToast(t('toast.shareTooLong'), 'info');
+      } else {
+        pushToast(t('toast.shareCopied'), 'success');
+      }
+    } catch {
+      pushToast(t('toast.shareFailed'), 'error');
+    }
   }
 
   const nodeCount = nodes.length;
@@ -169,12 +188,45 @@ export function Toolbar({ onOpenPalette, onOpenSettings, isTouchDevice, multiSel
           <button
             onClick={handleExport}
             disabled={nodeCount === 0}
-            className="touch-target-44 flex items-center justify-center rounded border px-2.5 py-1 font-mono text-[10px] tracking-wider transition-colors disabled:opacity-30"
+            className="touch-target-44 flex items-center justify-center rounded border px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors disabled:opacity-30"
             style={{ borderColor: 'var(--c-line)', color: 'var(--c-text-dim)' }}
             title={t('toolbar.export')}
             aria-label={t('toolbar.export')}
           >
             ↓
+          </button>
+
+          {/* [F7] 分享链接:URL hash 编码工作流,零后端 */}
+          <button
+            onClick={handleShare}
+            disabled={nodeCount === 0}
+            className="touch-target-44 flex items-center justify-center rounded border px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors disabled:opacity-30"
+            style={{ borderColor: 'var(--c-line)', color: 'var(--c-text-dim)' }}
+            title={t('toolbar.share')}
+            aria-label={t('toolbar.share')}
+          >
+            ⇗
+          </button>
+
+          <button
+            onClick={onOpenLibrary}
+            className="touch-target-44 flex items-center justify-center rounded border px-2.5 py-1 font-mono text-[11px] font-semibold tracking-wider transition-colors"
+            style={{
+              borderColor: 'color-mix(in srgb, var(--c-amber) 40%, transparent)',
+              color: 'var(--c-amber)',
+            }}
+            title={t('toolbar.archive')}
+            aria-label={t('toolbar.archive')}
+          >
+            ◈<span className="ml-1 hidden sm:inline">{t('toolbar.archive')}</span>
+            {libraryCount !== undefined && libraryCount > 0 && (
+              <span
+                className="ml-1 rounded px-1 py-0.5 font-mono text-[9px] leading-none"
+                style={{ background: 'var(--c-void)', color: 'var(--c-text-dim)' }}
+              >
+                {libraryCount}
+              </span>
+            )}
           </button>
 
           <button

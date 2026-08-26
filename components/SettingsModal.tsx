@@ -11,7 +11,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type Tab = 'api' | 'models' | 'generation' | 'appearance' | 'language';
+type Tab = 'api' | 'models' | 'generation' | 'appearance' | 'language' | 'storage';
 
 const TABS: { key: Tab; icon: string; labelKey: string }[] = [
   { key: 'api', icon: '🔑', labelKey: 'settings.tab.api' },
@@ -19,6 +19,7 @@ const TABS: { key: Tab; icon: string; labelKey: string }[] = [
   { key: 'generation', icon: '⚙', labelKey: 'settings.tab.generation' },
   { key: 'appearance', icon: '◐', labelKey: 'settings.tab.appearance' },
   { key: 'language', icon: '言', labelKey: 'settings.tab.language' },
+  { key: 'storage', icon: '◈', labelKey: 'settings.tab.storage' },
 ];
 
 export function SettingsModal({ onClose }: SettingsModalProps) {
@@ -76,6 +77,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
           {tab === 'generation' && <GenTab settings={settings} update={update} t={t} />}
           {tab === 'appearance' && <AppearanceTab settings={settings} update={update} t={t} />}
           {tab === 'language' && <LanguageTab settings={settings} update={update} t={t} />}
+          {tab === 'storage' && <StorageTab t={t} />}
         </div>
 
         <button
@@ -581,6 +583,110 @@ function LanguageTab({ settings, update, t }: {
           ))}
         </div>
       </Field>
+    </div>
+  );
+}
+
+// ---------- [F5] 存储管理 ----------
+
+interface StorageStats {
+  totalBytes: number;
+  imagesBytes: number;
+  videosBytes: number;
+  uploadsBytes: number;
+  entryCount: number;
+  imageCount: number;
+  videoCount: number;
+  orphanFiles: number;
+  manifestBytes: number;
+}
+
+function fmtBytes(n: number): string {
+  if (n >= 1024 * 1024 * 1024) return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${n} B`;
+}
+
+function StorageTab({ t }: { t: ReturnType<typeof useTranslation> }) {
+  const [stats, setStats] = useState<StorageStats | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function load() {
+    try {
+      const resp = await fetch('/api/storage');
+      if (resp.ok) setStats(await resp.json());
+    } catch { /* 静默,界面显示未加载 */ }
+  }
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function prune() {
+    if (!window.confirm(t('settings.storage.pruneConfirm'))) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const resp = await fetch('/api/storage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'pruneUnfavorited' }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const r = await resp.json();
+      setMsg({ ok: true, text: t('settings.storage.pruneDone', { count: r.count, size: fmtBytes(r.bytes) }) });
+      await load();
+    } catch (e: unknown) {
+      setMsg({ ok: false, text: `${t('settings.storage.pruneFail')}: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const rows: { label: string; value: string }[] = stats ? [
+    { label: t('settings.storage.total'), value: fmtBytes(stats.totalBytes) },
+    { label: t('settings.storage.images'), value: `${fmtBytes(stats.imagesBytes)} · ${stats.imageCount}` },
+    { label: t('settings.storage.videos'), value: `${fmtBytes(stats.videosBytes)} · ${stats.videoCount}` },
+    { label: t('settings.storage.uploads'), value: fmtBytes(stats.uploadsBytes) },
+    { label: t('settings.storage.entries'), value: String(stats.entryCount) },
+    { label: t('settings.storage.orphans'), value: String(stats.orphanFiles) },
+  ] : [];
+
+  return (
+    <div>
+      {stats ? (
+        <div className="mb-5 rounded border p-3" style={{ borderColor: 'var(--c-edge)', background: 'var(--c-void)' }}>
+          {rows.map((r) => (
+            <div key={r.label} className="flex items-center justify-between border-b py-1.5 last:border-b-0" style={{ borderColor: 'var(--c-edge)' }}>
+              <span className="font-mono text-[10px] tracking-wider" style={{ color: 'var(--c-text-faint)' }}>{r.label}</span>
+              <span className="font-mono text-[11px]" style={{ color: 'var(--c-text-dim)' }}>{r.value}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="mb-5 font-mono text-[10px] flicker" style={{ color: 'var(--c-text-faint)' }}>LOADING…</p>
+      )}
+
+      <button
+        onClick={prune}
+        disabled={busy}
+        className="rounded border px-4 py-2 font-mono text-[11px] tracking-wider transition-colors disabled:opacity-50"
+        style={{ borderColor: 'var(--c-rust)', color: 'var(--c-rust)' }}
+      >
+        {busy ? '…' : `✕ ${t('settings.storage.prune')}`}
+      </button>
+      {msg && (
+        <p className="mt-3 font-mono text-[10px] leading-relaxed" style={{ color: msg.ok ? 'var(--c-phosphor)' : 'var(--c-rust)' }}>
+          {msg.ok ? '✓' : '✕'} {msg.text}
+        </p>
+      )}
+      <p className="mt-4 font-mono text-[9px] leading-relaxed" style={{ color: 'var(--c-text-ghost)' }}>
+        {t('settings.storage.hint')}
+      </p>
     </div>
   );
 }

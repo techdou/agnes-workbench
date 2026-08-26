@@ -17,6 +17,7 @@ import {
 import '@xyflow/react/dist/style.css';
 
 import { useFlowStore } from '@/lib/store';
+import { saveTemplate } from '@/lib/db';
 import { NODE_ACCENT } from '@/lib/node-metadata';
 import { useSettings } from '@/lib/settings';
 import { useTranslation } from '@/lib/i18n';
@@ -126,6 +127,8 @@ function FlowCanvasInner() {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryCount, setLibraryCount] = useState(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   // 移动端多选模式:开启后点击节点 toggle 选中(替代桌面 Shift+Click)
@@ -179,6 +182,35 @@ function FlowCanvasInner() {
   const selectedNodes = nodes.filter((n) => n.selected);
   const selectedCount = selectedNodes.length;
   const selectedIds = selectedNodes.map((n) => n.id);
+
+  // [F6] 框选节点存为子图模板(含内部连线),按 / 可重复插入
+  async function saveSelectionAsTemplate() {
+    if (selectedIds.length === 0) return;
+    const name = prompt(t('batch.templateNamePrompt'), t('batch.templateNameDefault'));
+    if (!name) return;
+    const idSet = new Set(selectedIds);
+    const all = useFlowStore.getState();
+    const subNodes = all.nodes
+      .filter((n) => idSet.has(n.id))
+      .map((n) => ({ ...n, selected: false }));
+    const subEdges = all.edges
+      .filter((e) => idSet.has(e.source) && idSet.has(e.target))
+      .map((e) => ({ ...e, selected: false }));
+    try {
+      const { genId } = await import('@/lib/store');
+      await saveTemplate({
+        id: genId('tpl'),
+        name: name.trim(),
+        nodes: subNodes,
+        edges: subEdges,
+        createdAt: new Date().toISOString(),
+      });
+      pushToast(t('batch.templateSaved'), 'success');
+    } catch (e) {
+      console.error('保存模板失败:', e);
+      pushToast(t('batch.templateSaveFailed'), 'error');
+    }
+  }
 
   // [H9] Delete 删除 + Ctrl/Cmd+Enter 运行选中节点 + / 唤起 Command Palette
   const onKeyDown = useCallback(
@@ -360,6 +392,8 @@ function FlowCanvasInner() {
       <Toolbar
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenLibrary={() => setLibraryOpen(true)}
+        libraryCount={libraryCount}
         isTouchDevice={isTouchDevice}
         multiSelectMode={multiSelectMode}
         onToggleMultiSelect={() => setMultiSelectMode((v) => !v)}
@@ -430,7 +464,7 @@ function FlowCanvasInner() {
           />
         </ReactFlow>
 
-        <LibraryPanel />
+        <LibraryPanel open={libraryOpen} onClose={() => setLibraryOpen(false)} onCountChange={setLibraryCount} />
         <ToastContainer />
 
         {/* 移动端底部工具条:撤销/重做(替代 Ctrl+Z/Ctrl+Shift+Z) */}
@@ -467,6 +501,7 @@ function FlowCanvasInner() {
               pushToast(t('toast.runningAll', { count: selectedIds.length }), 'info');
             }} icon="▶" label={t('toolbar.runSelected')} />
             <BatchButton onClick={() => duplicateNodes(selectedIds)} icon="⧉" label={t('batch.duplicate')} />
+            <BatchButton onClick={saveSelectionAsTemplate} icon="◈" label={t('batch.saveTemplate')} />
             <BatchButton
               onClick={() => {
                 if (selectedCount >= 3 && !confirm(t('batch.deleteConfirm', { count: selectedCount }))) return;

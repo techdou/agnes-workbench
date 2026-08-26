@@ -36,18 +36,28 @@ export interface TextNodeData extends BaseNodeData {
   summary?: string;
 }
 
+// [F1] 批量生图的单张结果:原始 URL + 本地缓存 URL(缓存失败时 cached 缺失)
+export interface ImageGalleryItem {
+  url: string;
+  cached?: string;
+}
+
 export interface TextToImageData extends BaseNodeData {
   prompt: string;
   size: string; // 如 1024x768
-  resultUrl?: string; // 生成结果图 URL
-  cachedUrl?: string; // 本地缓存同源 URL
+  count?: number; // [F1] 一次生成的张数(1/2/4),默认 1
+  resultUrl?: string; // 生成结果图 URL(主图)
+  cachedUrl?: string; // 本地缓存同源 URL(主图)
+  gallery?: ImageGalleryItem[]; // [F1] 本批全部结果(点选切换主图)
 }
 
 export interface ImageToImageData extends BaseNodeData {
   prompt: string;
   size: string;
+  count?: number;
   resultUrl?: string;
   cachedUrl?: string;
+  gallery?: ImageGalleryItem[];
 }
 
 // [L1] 四个视频类节点(textToVideo/imageToVideo/multiImageVideo/keyframe)
@@ -58,10 +68,15 @@ export interface VideoNodeData extends BaseNodeData {
   height?: number;
   numFrames: number;
   frameRate: number;
+  // [F4] 复现支持:相同 seed + 相同 prompt 可复现同一结果(留空随机)
+  seed?: number;
+  // [F4] 负面提示词:不希望出现的内容(上游 API 原生支持)
+  negativePrompt?: string;
   resultUrl?: string;
   cachedUrl?: string;
   progress?: number;
   videoId?: string;
+  slotWaitSec?: number; // [F8] RPM 队列等待倒计时秒数(运行中瞬态,不参与序列化语义)
 }
 
 // 向后兼容的别名(外部 import 可能用旧名)

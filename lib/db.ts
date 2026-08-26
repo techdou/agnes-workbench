@@ -1,9 +1,11 @@
-// 数据访问层 —— 从 IndexedDB 迁移到服务端 API
-// 接口签名与原 IndexedDB 版本保持一致,store.ts 改动最小
+// 数据访问层 —— 项目走服务端 API(multi-user),用户子图模板走 IndexedDB(客户端个人数据)
 //
-// 所有请求携带 cookie(Auth.js session),服务端按 userId 隔离
+// 项目 CRUD 接口签名与原 IndexedDB 版本保持一致,store.ts 改动最小;
+// 所有项目请求携带 cookie(Auth.js session),服务端按 userId 隔离。
+// [F6] 子图模板暂存浏览器 IndexedDB(换设备不跟随,后续可迁服务端)。
 
 import type { Edge, Node } from '@xyflow/react';
+import { get, set, del, entries, createStore } from 'idb-keyval';
 
 // ---------- 数据结构(与 DB model 对齐) ----------
 
@@ -90,4 +92,34 @@ export async function renameProject(id: string, name: string): Promise<void> {
     body: JSON.stringify({ name }),
   });
   if (!resp.ok) throw new Error(`重命名项目失败: ${resp.status}`);
+}
+
+// ---------- [F6] 用户子图模板(IndexedDB,客户端个人数据) ----------
+
+const templatesStore = createStore('phosphor-templates', 'kv');
+
+export interface UserTemplate {
+  id: string;
+  name: string;
+  nodes: Node[];
+  edges: Edge[];
+  createdAt: string;
+}
+
+export async function listTemplates(): Promise<UserTemplate[]> {
+  const all = await entries(templatesStore);
+  const templates: UserTemplate[] = [];
+  for (const [, v] of all) {
+    if (v) templates.push(v as UserTemplate);
+  }
+  templates.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return templates;
+}
+
+export async function saveTemplate(tpl: UserTemplate): Promise<void> {
+  await set(tpl.id, tpl, templatesStore);
+}
+
+export async function deleteTemplate(id: string): Promise<void> {
+  await del(id, templatesStore);
 }

@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { LIBRARY_DIR, assertSafeLocalPath } from '@/lib/cache';
 import { prisma } from '@/lib/prisma';
 import { requireUser, isAuthError } from '@/lib/auth-guard';
+import { isSameOrigin, sameOriginReject } from '@/lib/http-guards';
 import fs from 'fs/promises';
 import path from 'path';
 import { createHash } from 'crypto';
@@ -22,8 +23,29 @@ const ACCEPTED_EXTS: Record<string, string> = {
   'image/gif': '.gif',
 };
 
+// PNG/JPEG/GIF/WebP 魔数(声明 MIME 可伪造,内容校验才可信)
+const MAGIC: { mime: string; bytes: number[] }[] = [
+  { mime: 'image/png', bytes: [0x89, 0x50, 0x4e, 0x47] },
+  { mime: 'image/jpeg', bytes: [0xff, 0xd8, 0xff] },
+  { mime: 'image/gif', bytes: [0x47, 0x49, 0x46, 0x38] },
+  // WebP: "RIFF" + 长度4B + "WEBP"
+  { mime: 'image/webp', bytes: [0x52, 0x49, 0x46, 0x46] },
+];
+
+function detectMime(buf: Buffer): string | null {
+  for (const m of MAGIC) {
+    if (m.bytes.every((b, i) => buf[i] === b)) {
+      if (m.mime === 'image/webp' && buf.toString('ascii', 8, 12) !== 'WEBP') continue;
+      return m.mime;
+    }
+  }
+  return null;
+}
+
 export async function POST(req: NextRequest) {
   try {
+    // 同源校验(CSRF 防护)在前,鉴权在后
+    if (!isSameOrigin(req)) return sameOriginReject();
     const session = await requireUser();
     if (isAuthError(session)) return session;
 
@@ -48,7 +70,16 @@ export async function POST(req: NextRequest) {
 
     const buf = Buffer.from(await file.arrayBuffer());
 
-    // 用文件内容 hash 做文件名(去重)
+    // [S] 魔数校验:声明 MIME 可伪造,校验文件头防"伪图片"字节
+    const detected = detectMime(buf);
+    if (!detected || detected !== file.type) {
+      return NextResponse.json(
+        { error: `文件内容与声明的类型不符(检测为 ${detected || '未知格式'}),仅支持 PNG/JPEG/WebP/GIF` },
+        { status: 400 }
+      );
+    }
+
+    // 用文件内容 hash 做文件名(去重:同一张图上传多次只存一份)
     const hash = createHash('sha1').update(buf).digest('hex').slice(0, 16);
     const ext = ACCEPTED_EXTS[file.type] || '.png';
     const localPath = `${UPLOADS_DIR_NAME}/${hash}${ext}`;

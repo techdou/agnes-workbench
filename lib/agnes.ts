@@ -62,8 +62,18 @@ async function requestJson<T = AgnesJson>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const body = payload ? JSON.stringify(payload) : undefined;
+    // [S-HIGH] baseUrl 覆盖安全规则:
+    //   env AGNES_API_KEY 是服务端资产,使用它的请求不允许被请求参数指定上游地址,
+    //   否则恶意网页可让本地 dev 服务端把 env key 发到任意 URL。
+    //   自带 key(X-Agnes-Key)的请求不受限 —— 自建网关用户自带 key 自己负责。
+    if (baseUrlOverride && !apiKeyOverride) {
+      throw new Error('使用服务端 env API Key 时,不允许请求级 baseUrl 覆盖(请在服务端配置 AGNES_BASE_URL)');
+    }
     // [H2] Base URL 容错:用户可能填了末尾 / 或 /v1,统一处理避免 /v1/v1/ 重复
     let baseUrl = baseUrlOverride || BASE_URL;
+    if (!/^https?:\/\//i.test(baseUrl)) {
+      throw new Error(`baseUrl 仅允许 http(s) 协议,当前 ${baseUrl}`);
+    }
     if (baseUrl.endsWith('/')) baseUrl = baseUrl.slice(0, -1);
     if (baseUrl.endsWith('/v1')) baseUrl = baseUrl.slice(0, -3);
     const resp = await fetch(`${baseUrl}${path}`, {
@@ -447,13 +457,22 @@ export async function getVideoStatus(identifier: string, ctx?: CallContext): Pro
   // 实测 Agnes 返回的 video_id 字段值是 'task_' 开头(见测试 fixture),
   // 前缀判断会走错端点导致 404 或拿不到状态。
   // 改成:先走 /v1/videos/{id}(主路径),失败再 fallback /agnesapi。
-  const parseResult = (data: AgnesJson): VideoStatusResult => ({
-    status: String(data?.status ?? ''),
-    progress: typeof data?.progress === 'number' ? data.progress : undefined,
-    url: extractVideoUrl(data),
-    error: data?.error ? JSON.stringify(data.error) : undefined,
-    raw: data,
-  });
+  const parseResult = (data: AgnesJson): VideoStatusResult => {
+    const status = String(data?.status ?? '');
+    const url = extractVideoUrl(data);
+    // [诊断] 视频完成但提取不到 URL 时,把完整响应打到控制台
+    // 用于定位 Agnes 返回结构里 URL 到底藏在哪个字段
+    if (status === 'completed' && !url) {
+      console.warn('[诊断] 视频完成但未提取到 URL,完整响应:', JSON.stringify(data, null, 2));
+    }
+    return {
+      status,
+      progress: typeof data?.progress === 'number' ? data.progress : undefined,
+      url,
+      error: data?.error ? JSON.stringify(data.error) : undefined,
+      raw: data,
+    };
+  };
 
   const primaryPath = `/v1/videos/${encodeURIComponent(identifier)}`;
   try {
@@ -469,33 +488,6 @@ export async function getVideoStatus(identifier: string, ctx?: CallContext): Pro
   const q = new URLSearchParams({ video_id: identifier, model_name: ctx?.videoModel || DEFAULT_VIDEO_MODEL });
   const data = await requestJson<AgnesJson>('GET', `/agnesapi?${q.toString()}`, undefined, ctx?.apiKey, 120000, ctx?.baseUrl);
   return parseResult(data);
-}
-
-// ---------- 视频轮询工具(给前端用) ----------
-
-export interface PollOptions {
-  intervalMs?: number;
-  timeoutMs?: number;
-  onProgress?: (progress: number, status: string) => void;
-}
-
-export async function pollVideoUntilDone(
-  identifier: string,
-  opts: PollOptions = {}
-): Promise<VideoStatusResult> {
-  const interval = opts.intervalMs ?? 5000;
-  const timeout = opts.timeoutMs ?? 900000; // 15 分钟
-  const deadline = Date.now() + timeout;
-  let last: VideoStatusResult;
-  do {
-    last = await getVideoStatus(identifier);
-    if (last.status === 'completed' || last.status === 'failed') return last;
-    if (typeof last.progress === 'number') {
-      opts.onProgress?.(last.progress, last.status);
-    }
-    await new Promise((r) => setTimeout(r, interval));
-  } while (Date.now() < deadline);
-  throw new Error(`视频 ${identifier} 轮询超时,最后状态:${last.status}`);
 }
 
 // ---------- 导出模型常量(给 UI 提示用) ----------

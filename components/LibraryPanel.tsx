@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useFlowStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
+import { useSettings } from '@/lib/settings';
 import { GalleryVideo } from './MediaCard';
 
 interface Entry {
@@ -14,10 +15,16 @@ interface Entry {
   favorited?: boolean;
 }
 
-export function LibraryPanel() {
+interface LibraryPanelProps {
+  open: boolean;
+  onClose: () => void;
+  onCountChange?: (count: number) => void; // 资源数量变化时通知父组件(给 Toolbar 徽标用)
+}
+
+export function LibraryPanel({ open, onClose, onCountChange }: LibraryPanelProps) {
   const t = useTranslation();
+  const language = useSettings((s) => s.settings.language);
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,7 +38,9 @@ export function LibraryPanel() {
       const resp = await fetch(`/api/library${q}`);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
-      setEntries(data.entries || []);
+      const newEntries = data.entries || [];
+      setEntries(newEntries);
+      onCountChange?.(newEntries.length);
     } catch (e) {
       setError(e instanceof Error ? e.message : t('archive.loadFailed'));
     } finally {
@@ -56,6 +65,34 @@ export function LibraryPanel() {
     }
   }
 
+  // [F5] 删除单条缓存(文件 + manifest 条目):确认后乐观移除,失败回滚
+  async function deleteEntry(hash: string) {
+    if (!window.confirm(t('archive.deleteConfirm'))) return;
+    const prev = entries;
+    const nextEntries = entries.filter((e) => e.hash !== hash);
+    setEntries(nextEntries);
+    onCountChange?.(nextEntries.length);
+    try {
+      const resp = await fetch(`/api/cache/${hash}`, { method: 'DELETE' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    } catch {
+      setEntries(prev); // 失败回滚
+      onCountChange?.(prev.length);
+    }
+  }
+
+  // 挂载时静默拉一次 count(即使面板未打开,Toolbar 徽标也需要)
+  useEffect(() => {
+    const projectId = useFlowStore.getState().currentProjectId;
+    if (!projectId || !onCountChange) return;
+    const q = `?projectId=${encodeURIComponent(projectId)}`;
+    fetch(`/api/library${q}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => { if (data) onCountChange((data.entries || []).length); })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -69,29 +106,12 @@ export function LibraryPanel() {
 
   return (
     <>
-      <button
-        onClick={() => setOpen(!open)}
-        className="fixed right-0 top-[52px] z-20 flex items-center gap-1.5 rounded-l-md border border-r-0 border-l-[3px] px-3 py-2 font-mono text-[10px] font-semibold tracking-[0.15em] shadow-lg backdrop-blur-md transition-all hover:pl-4"
-        style={{
-          borderColor: 'var(--c-edge)',
-          borderLeftColor: 'var(--c-amber)',
-          background: 'color-mix(in srgb, var(--c-ink) 95%, transparent)',
-          color: 'var(--c-amber)',
-        }}
-      >
-        <span className="flicker">◈</span>
-        <span className="hidden sm:inline">{t('toolbar.archive').toUpperCase()}</span>
-        <span className="rounded px-1.5 py-0.5" style={{ background: 'var(--c-void)', color: 'var(--c-text-dim)' }}>
-          {entries.length}
-        </span>
-      </button>
-
       {open && (
         <>
           {/* 移动端遮罩:点击关闭 */}
           <div
             className="fixed inset-0 z-[19] bg-black/40 sm:hidden"
-            onClick={() => setOpen(false)}
+            onClick={onClose}
           />
           <aside
             className="fixed bottom-0 right-0 top-[84px] z-20 flex w-full flex-col border-l backdrop-blur-md sm:w-80"
@@ -106,14 +126,24 @@ export function LibraryPanel() {
                 {imgCount} IMG · {vidCount} VID
               </p>
             </div>
-            <button
-              onClick={refresh}
-              disabled={loading}
-              className="rounded border px-2 py-1 font-mono text-[9px] tracking-wider transition-colors disabled:opacity-50"
-              style={{ borderColor: 'var(--c-line)', color: 'var(--c-text-dim)' }}
-            >
-              {loading ? '↻…' : '↻'}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={refresh}
+                disabled={loading}
+                className="rounded border px-2 py-1 font-mono text-[9px] tracking-wider transition-colors disabled:opacity-50"
+                style={{ borderColor: 'var(--c-line)', color: 'var(--c-text-dim)' }}
+              >
+                {loading ? '↻…' : '↻'}
+              </button>
+              <button
+                onClick={onClose}
+                className="rounded border px-2 py-1 font-mono text-[12px] leading-none transition-colors"
+                style={{ borderColor: 'var(--c-line)', color: 'var(--c-text-dim)' }}
+                aria-label={t('toolbar.back')}
+              >
+                ✕
+              </button>
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-3">
@@ -156,7 +186,7 @@ export function LibraryPanel() {
                     >
                       <div className="relative aspect-square overflow-hidden">
                         {e.type === 'image' ? (
-                          <img src={`/api/cache/${e.hash}`} alt={e.prompt || ''} className="h-full w-full object-cover transition-transform group-hover:scale-105" />
+                          <img src={`/api/cache/${e.hash}`} alt={e.prompt || ''} loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105" />
                         ) : (
                           <GalleryVideo hash={e.hash} />
                         )}
@@ -187,12 +217,25 @@ export function LibraryPanel() {
                     >
                       {e.favorited ? '★' : '☆'}
                     </button>
+                    {/* [F5] 删除:从本地缓存移除文件+条目 */}
+                    <button
+                      onClick={() => deleteEntry(e.hash)}
+                      className="absolute right-1 top-8 z-10 rounded px-1.5 py-0.5 font-mono text-[10px] leading-none backdrop-blur-sm transition-transform hover:scale-125"
+                      style={{
+                        background: 'color-mix(in srgb, var(--c-void) 85%, transparent)',
+                        color: 'var(--c-text-faint)',
+                      }}
+                      title={t('archive.delete')}
+                      aria-label={t('archive.delete')}
+                    >
+                      ✕
+                    </button>
                     <div className="px-1.5 py-1.5">
                       <p className="line-clamp-2 font-[family-name:var(--font-display)] text-[10px] leading-tight" style={{ color: 'var(--c-text-dim)' }}>
                         {e.prompt || t('archive.noPrompt')}
                       </p>
                       <p className="mt-1 font-mono text-[8px] tracking-wider" style={{ color: 'var(--c-text-ghost)' }}>
-                        {new Date(e.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                        {new Date(e.createdAt).toLocaleString(language === 'en' ? 'en-US' : 'zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
                       </p>
                     </div>
                   </div>

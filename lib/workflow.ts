@@ -6,6 +6,10 @@
 
 import type { Edge, Node } from '@xyflow/react';
 
+// 环错误用稳定 code 抛出,由调用方(store)翻译成 i18n 文案
+// (本文件保持无副作用依赖,便于单测)
+export const CYCLE_ERROR = 'WORKFLOW_CYCLE';
+
 // 视频类节点类型(其 resultUrl 是视频)——单一定义,store 和本文件复用
 export const VIDEO_NODE_TYPES = new Set([
   'textToVideo', 'imageToVideo', 'multiImageVideo', 'keyframe', 'videoPreview',
@@ -57,7 +61,7 @@ export function getUpstreamNodes(
     }
   }
   if (result.length !== visited.size) {
-    throw new Error('工作流存在环,无法拓扑排序');
+    throw new Error(CYCLE_ERROR);
   }
   // 把 targetId 移到末尾(确保它是最后一个)
   const ordered = result.filter((id) => id !== targetId);
@@ -94,4 +98,70 @@ export function collectUpstreamOutputs(
     if (typeof d.videoUrl === 'string' && d.videoUrl) result.videos.push(d.videoUrl);
   }
   return result;
+}
+
+// 分层拓扑排序(给 runAll 并行调度用):返回层数组,同层节点互不依赖可并发
+// 第 0 层 = 入度 0(孤立节点天然入度 0,与首层同批);第 k 层 = 删除前 k 层后入度归零的节点
+// 有环抛 CYCLE_ERROR
+export function topologicalLayers(nodes: Node[], edges: Edge[]): Node[][] {
+  const indeg = new Map<string, number>();
+  for (const n of nodes) indeg.set(n.id, 0);
+  const adj = new Map<string, string[]>();
+  for (const e of edges) {
+    if (!indeg.has(e.source) || !indeg.has(e.target)) continue; // 悬空边忽略
+    indeg.set(e.target, (indeg.get(e.target) ?? 0) + 1);
+    const list = adj.get(e.source) ?? [];
+    list.push(e.target);
+    adj.set(e.source, list);
+  }
+
+  const visited = new Set<string>();
+  let layer = nodes.filter((n) => (indeg.get(n.id) ?? 0) === 0).map((n) => n.id);
+  const layers: Node[][] = [];
+  while (layer.length > 0) {
+    layers.push(layer.map((id) => nodes.find((n) => n.id === id)!).filter(Boolean));
+    for (const id of layer) visited.add(id);
+    const next = new Set<string>();
+    for (const id of layer) {
+      for (const t of adj.get(id) ?? []) {
+        if (!indeg.has(t)) continue;
+        indeg.set(t, (indeg.get(t) ?? 0) - 1);
+        if ((indeg.get(t) ?? 0) === 0 && !visited.has(t)) next.add(t);
+      }
+    }
+    layer = [...next];
+  }
+
+  // 环检测:有连线的节点未被全部分层 = 存在环
+  const connected = nodes.filter((n) => edges.some((e) => e.source === n.id || e.target === n.id));
+  if (connected.some((n) => !visited.has(n.id))) {
+    throw new Error(CYCLE_ERROR);
+  }
+  return layers;
+}
+
+// 环检测(连线时用):新增 source→target 边是否形成环
+// ⟺ target 沿现有边(出边方向)已可达 source。
+// 纯函数,供 store.isValidConnection 调用 + 单测。
+export function wouldCreateCycle(edges: Edge[], source: string, target: string): boolean {
+  if (source === target) return true; // 自环
+  const adj = new Map<string, string[]>();
+  for (const e of edges) {
+    const list = adj.get(e.source) ?? [];
+    list.push(e.target);
+    adj.set(e.source, list);
+  }
+  const visited = new Set<string>([target]);
+  const queue = [target];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    for (const next of adj.get(id) ?? []) {
+      if (next === source) return true;
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return false;
 }

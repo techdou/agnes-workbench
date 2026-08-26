@@ -8,7 +8,7 @@ import { useFlowStore } from '@/lib/store';
 import { useSettings } from '@/lib/settings';
 import { useTranslation } from '@/lib/i18n';
 import { useToast } from '@/lib/useToast';
-import { importWorkflow } from '@/lib/workflow-io';
+import { importWorkflow, decodeShareHash } from '@/lib/workflow-io';
 import { TEMPLATES, type WorkflowTemplate } from '@/lib/templates';
 import { ProjectCard } from './ProjectCard';
 import { SettingsModal } from './SettingsModal';
@@ -32,9 +32,36 @@ export function Dashboard() {
       await loadSettings();
       await refresh();
       setLoading(false);
+      // [F7] 分享链接导入:URL hash 带 #wf=<base64> 时弹确认导入
+      await maybeImportShared();
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 分享链接落地:解码 + 确认 + 建项目 + 跳画布;无论成败都清掉 hash(避免刷新重复弹)
+  async function maybeImportShared() {
+    const result = decodeShareHash();
+    history.replaceState(null, '', location.pathname + location.search);
+    if (!result) return;
+    if (!result.ok || !result.project) {
+      pushToast(result.error || t('toast.importFailed'), 'error');
+      return;
+    }
+    if (!window.confirm(t('dashboard.shareImportConfirm', { name: result.project.name }))) return;
+    try {
+      // 服务端创建项目(multi-user:项目存 DB,归属当前用户)
+      const project = await apiCreateProject(result.project.name, {
+        nodes: result.project.nodes,
+        edges: result.project.edges,
+      });
+      for (const w of result.warnings || []) pushToast(w, 'info');
+      pushToast(t('toast.workflowImported', { name: project.name }), 'success');
+      router.push(`/canvas/${project.id}`);
+    } catch (e) {
+      console.error('分享链接导入失败:', e);
+      pushToast(t('toast.importFailed'), 'error');
+    }
+  }
 
   async function refresh() {
     const all = await getAllProjects();
@@ -42,10 +69,16 @@ export function Dashboard() {
   }
 
   async function handleNewProject() {
-    const name = t('dashboard.untitled');
-    const id = await createProject(name);
-    pushToast(t('toast.projectCreated'), 'success');
-    router.push(`/canvas/${id}`);
+    try {
+      const name = t('dashboard.untitled');
+      const id = await createProject(name);
+      pushToast(t('toast.projectCreated'), 'success');
+      router.push(`/canvas/${id}`);
+    } catch (e) {
+      // [BugFix] IndexedDB 写失败此前是 unhandled rejection,新建静默失败
+      console.error('新建项目失败:', e);
+      pushToast(t('toast.saveFailed'), 'error');
+    }
   }
 
   async function handleImportClick() {
@@ -80,25 +113,28 @@ export function Dashboard() {
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    // [BugFix] 无论成败都先清空 input:失败 return 跳过清空的话,
+    // 重选同一个文件不触发 onChange
+    e.target.value = '';
     if (!file) return;
-    const result = await importWorkflow(file);
-    if (!result.ok || !result.project) {
-      pushToast(result.error || t('toast.importFailed'), 'error');
-      return;
-    }
     try {
-      // 服务端创建项目
+      const result = await importWorkflow(file);
+      if (!result.ok || !result.project) {
+        pushToast(result.error || t('toast.importFailed'), 'error');
+        return;
+      }
+      // 服务端创建项目(multi-user)
       const project = await apiCreateProject(result.project.name, {
         nodes: result.project.nodes,
         edges: result.project.edges,
       });
+      for (const w of result.warnings || []) pushToast(w, 'info');
       pushToast(t('toast.workflowImported', { name: project.name }), 'success');
       await refresh();
-    } catch {
-      pushToast('导入失败', 'error');
+    } catch (err) {
+      console.error('导入工作流失败:', err);
+      pushToast(t('toast.importFailed'), 'error');
     }
-    // 清空 input,允许重复导入同一文件
-    e.target.value = '';
   }
 
   if (loading) {
@@ -140,29 +176,24 @@ export function Dashboard() {
             <input ref={fileInputRef} type="file" accept=".json" className="hidden" onChange={handleFileChange} />
             <button
               onClick={() => router.push('/gallery')}
-              className="rounded border px-3 py-1.5 font-mono text-[10px] tracking-wider transition-colors"
+              className="flex items-center justify-center rounded border px-3 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors touch-target-44"
               style={{
                 borderColor: 'color-mix(in srgb, var(--c-amber) 40%, transparent)',
                 color: 'var(--c-amber)',
               }}
               title={t('gallery.title')}
+              aria-label={t('gallery.title')}
             >
-              ★ {t('gallery.title')}
+              ★ <span className="ml-1 hidden sm:inline">{t('gallery.title')}</span>
             </button>
             <button
               onClick={handleImportClick}
-              className="hidden rounded border px-3 py-1.5 font-mono text-[10px] tracking-wider transition-colors touch-target-44 sm:flex sm:items-center sm:justify-center"
+              className="flex items-center justify-center rounded border px-3 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors touch-target-44"
               style={{ borderColor: 'var(--c-line)', color: 'var(--c-text-dim)' }}
-            >
-              ↑ {t('dashboard.importWorkflow')}
-            </button>
-            <button
-              onClick={handleImportClick}
-              className="flex items-center justify-center rounded border px-2.5 py-1.5 font-mono text-[11px] transition-colors touch-target-44 sm:hidden"
-              style={{ borderColor: 'var(--c-line)', color: 'var(--c-text-dim)' }}
+              title={t('dashboard.importWorkflow')}
               aria-label={t('dashboard.importWorkflow')}
             >
-              ↑
+              ↑ <span className="ml-1 hidden sm:inline">{t('dashboard.importWorkflow')}</span>
             </button>
             <button
               onClick={handleNewProject}
@@ -172,12 +203,14 @@ export function Dashboard() {
                 background: 'color-mix(in srgb, var(--c-amber) 12%, transparent)',
                 color: 'var(--c-amber)',
               }}
+              title={t('dashboard.newProject')}
+              aria-label={t('dashboard.newProject')}
             >
-              + {t('dashboard.newProject')}
+              + <span className="ml-1 hidden sm:inline">{t('dashboard.newProject')}</span>
             </button>
             <button
               onClick={() => setSettingsOpen(true)}
-              className="flex items-center justify-center rounded border px-2.5 py-1.5 font-mono text-[12px] transition-colors touch-target-44"
+              className="flex items-center justify-center rounded border px-3 py-1.5 font-mono text-[12px] font-semibold transition-colors touch-target-44"
               style={{ borderColor: 'var(--c-line)', color: 'var(--c-text-dim)' }}
               title={t('dashboard.settings')}
               aria-label={t('dashboard.settings')}

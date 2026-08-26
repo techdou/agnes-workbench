@@ -3,9 +3,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { generateText, type CallContext } from '@/lib/agnes';
 import { assertSafeExternalUrl } from '@/lib/cache';
 import { getUserContext } from '@/lib/user-key';
+import { isSameOrigin, sameOriginReject } from '@/lib/http-guards';
 
 export async function POST(req: NextRequest) {
   try {
+    // 同源校验(CSRF 防护)在前,登录鉴权在后
+    if (!isSameOrigin(req)) return sameOriginReject();
     const ctx0 = await getUserContext();
     if (!ctx0) {
       return NextResponse.json({ error: '未登录或账号已禁用' }, { status: 401 });
@@ -27,7 +30,7 @@ export async function POST(req: NextRequest) {
       autoTranslate,
     };
     const result = await generateText(prompt, { system, temperature, maxTokens }, ctx);
-    return NextResponse.json(result);
+    return NextResponse.json({ content: result.content });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     const statusCode = (e as { statusCode?: number }).statusCode || 500;

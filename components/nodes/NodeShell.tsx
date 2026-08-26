@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import type { NodeStatus } from '@/lib/types';
 import { useFlowStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
+import { useDraftValue } from '@/lib/useDraftValue';
 
 interface NodeShellProps {
   id: string;
@@ -210,10 +211,13 @@ export function NodeTextarea({
   placeholder?: string;
   rows?: number;
 }) {
+  // 本地草稿态受控:组字文本照常进 draft/store,保持 props==DOM 不变式
+  // (详见 useDraftValue 注释:修 IME 拼音灌入 / 删除键光标跳走 / Ctrl+Z 失效)
+  const [draft, change] = useDraftValue(value, onChange);
   return (
     <textarea
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
+      value={draft}
+      onChange={(e) => change(e.target.value)}
       placeholder={placeholder}
       rows={rows}
       className="w-full resize-none rounded border px-2.5 py-1.5 font-[family-name:var(--font-display)] text-[13px] leading-relaxed transition-colors focus:outline-none"
@@ -225,10 +229,11 @@ export function NodeTextarea({
 const inputBaseClass = 'w-full rounded border px-2.5 py-1.5 font-mono text-[12px] transition-colors focus:outline-none';
 
 export function NodeInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
+  const [draft, change] = useDraftValue(value, onChange);
   return (
     <input
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
+      value={draft}
+      onChange={(e) => change(e.target.value)}
       placeholder={placeholder}
       className={inputBaseClass}
       style={{ borderColor: 'var(--c-line)', background: 'var(--c-void)', color: 'var(--c-text)' }}
