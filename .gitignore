@@ -74,6 +74,15 @@ CLAUDE.md
 AGENTS.md
 .continue/
 .codeium/
+.windsurf/
+.trae/
+.qoder/
+
+# ---------- 内部文档不入库 ----------
+# README.md 是公开门面文档,保留;其余根目录 *.md(开发笔记/排查记录/内部说明)
+# 一律排除,避免内部文档和开发状态泄漏。AGENTS.md / CLAUDE.md 已在上方显式列出
+/*.md
+!README.md
 
 
 # ---------- 操作系统文件 ----------

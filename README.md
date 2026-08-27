@@ -6,7 +6,7 @@
 [![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org)
 [![React Flow](https://img.shields.io/badge/@xyflow/react-12-blue)](https://reactflow.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)](https://www.typescriptlang.org/)
-[![Vitest](https://img.shields.io/badge/Tests-83%20passed-brightgreen)](lib/__tests__/)
+[![Vitest](https://img.shields.io/badge/Tests-92%20passed-brightgreen)](lib/__tests__/)
 [![CI](https://github.com/techdou/agnes-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/techdou/agnes-workbench/actions/workflows/ci.yml)
 
 通过拖拽节点、连线编排,一句话驱动 Agnes 的文本、图片、视频全模态生成能力。支持项目管理、工作流导入导出、多图参考融合、结构化 prompt 扩写(英文/中文输出可选)、★ 全局画廊收藏、移动端触屏适配、撤销/重做、中英双语。
@@ -197,7 +197,7 @@ npm run dev
 | i18n | 自建轻量方案 | 中英双语,零依赖 |
 | 字体 | Fraunces + JetBrains Mono | 衬线 + 等宽,本地化 |
 | API | Agnes AI | OpenAI 兼容协议 |
-| 测试 | Vitest | 72 个单测(8 个测试文件) |
+| 测试 | Vitest | 92 个单测(8 个测试文件) |
 
 **零 Python 依赖,全 TypeScript。**
 
@@ -260,7 +260,7 @@ agnes-workbench/
 │   ├── workflow.ts                   # 拓扑排序/分层 + 环检测 + 上游输出收集
 │   ├── workflow-io.ts                # 导入导出 + 分享链接编解码 + 导入校验
 │   ├── templates.ts                  # 工作流模板
-│   └── __tests__/                    # 单元测试(83 个)
+│   └── __tests__/                    # 单元测试(92 个)
 └── public/                           # 静态资源(截图)
 ```
 
@@ -318,7 +318,7 @@ npm run build && npm start
 
 ## 🔧 CI/CD
 
-GitHub Actions:push/PR 自动跑 `npm ci` + `tsc --noEmit` + `npm run build`。
+GitHub Actions:push/PR 自动跑 `npm ci` + `npm run lint` + `npm test` + `tsc --noEmit` + `npm run build`。
 
 ## 🌿 分支说明
 
@@ -339,7 +339,7 @@ multi-user 分支需要额外的环境变量(`DATABASE_URL` / `AUTH_SECRET` / `E
 ## 🧪 测试
 
 ```bash
-npm test          # 跑全部 83 个单测
+npm test          # 跑全部 92 个单测
 npm run lint      # ESLint(0 error)
 npx tsc --noEmit  # 类型检查(0 error)
 ```
@@ -350,7 +350,8 @@ npx tsc --noEmit  # 类型检查(0 error)
 - `prompt-resolve.test.ts` — @引用解析(图片/文本)、自动拼接、目标类型检测
 - `store.test.ts` — 节点推荐列表
 - `cache.test.ts` — 过滤排序纯函数(projectId/收藏/组合/老数据 fallback)
-- `agnes.test.ts` — Agnes API 客户端(URL 提取、状态判定、错误兜底)
+- `agnes.test.ts` — Agnes API 客户端(URL/b64 提取、**视频状态查询端点路由**、错误兜底)
+- `temporal-undo.test.ts` — 撤销/重做历史(saveStatus 不入栈)
 - `prompt-templates.test.ts` — 结构化扩写模板(各目标类型 + 中英文输出语言)
 
 ## 📝 License
