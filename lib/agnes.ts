@@ -184,9 +184,10 @@ export interface ImageResult {
 // 从 Agnes 返回结构里提取图片 URL
 // [BugFix] 与 extractVideoUrl 对齐:扩充输出字段名 + metadata 递归 + b64_json 兼容
 // 只查输出语义的字段(url/image_url/output_url),不扫描 input_image 等输入字段
+// 导出供单元测试验证提取逻辑(不依赖网络)
 const IMAGE_OUTPUT_KEYS = ['url', 'image_url', 'output_url'] as const;
 const IMAGE_RE = /^https?:\/\//i;
-function extractImageUrls(data: AgnesJson): string[] {
+export function extractImageUrls(data: AgnesJson): string[] {
   const urls: string[] = [];
   const pushIfUrl = (v: unknown) => {
     if (typeof v === 'string' && IMAGE_RE.test(v)) urls.push(v);
@@ -212,8 +213,11 @@ function extractImageUrls(data: AgnesJson): string[] {
           pushIfUrl((item as AgnesJson)?.[key]);
         }
         // 兼容 b64_json 在 data[] 里的情况
-        if (typeof (item as AgnesJson)?.b64_json === 'string') {
-          urls.push(`data:image/png;base64,${(item as AgnesJson).b64_json}`);
+        // [BugFix 2026-08-27] Agnes 现在在 data[] 里返回 b64_json:"" 空串占位
+        // (与 url 并存),不过滤会混进 "data:image/png;base64," 无效条目
+        const b64 = (item as AgnesJson)?.b64_json;
+        if (typeof b64 === 'string' && b64.length > 0) {
+          urls.push(`data:image/png;base64,${b64}`);
         }
       }
     }
@@ -452,10 +456,18 @@ export function extractVideoUrl(data: AgnesJson): string | undefined {
 }
 
 export async function getVideoStatus(identifier: string, ctx?: CallContext): Promise<VideoStatusResult> {
-  // [BugFix] 路径选择不再靠 identifier.startsWith('video_') 猜端点——
-  // 实测 Agnes 返回的 video_id 字段值是 'task_' 开头(见测试 fixture),
-  // 前缀判断会走错端点导致 404 或拿不到状态。
-  // 改成:先走 /v1/videos/{id}(主路径),失败再 fallback /agnesapi。
+  // [BugFix 2026-08-27] Agnes 服务端升级后(模型列表新增 agnes-video-2.5 系列),
+  // 创建响应的 video_id 从 'task_xxx' 格式变为 'video_<base64>' 长串格式。
+  // 旧逻辑无条件先走 legacy /v1/videos/{id}——该端点只认 task_xxx,
+  // 拿 video_<base64> 查返回 400 {"code":"task_not_exist"}(注意:不是 404),
+  // 所以"仅 404 才 fallback"永不触发,轮询直接报 task_not_exist,视频全挂。
+  // 实测端点矩阵(2026-08-27):
+  //   GET /v1/videos/{task_xxx}                              → 200 正常
+  //   GET /v1/videos/{video_<base64>}                        → 400 task_not_exist
+  //   GET /agnesapi?video_id=video_<base64>&model_name=...   → 200 正常(官方推荐)
+  // 修法:按 id 前缀选主端点(video_ → /agnesapi,其余 → legacy),
+  // 主端点 404/400 时换备用端点再试一次(前缀路由不绝对可靠:
+  // 2026-07 之前 video_id 字段值就曾是 task_ 开头,Agnes 格式反复变过)。
   const parseResult = (data: AgnesJson): VideoStatusResult => {
     const status = String(data?.status ?? '');
     const url = extractVideoUrl(data);
@@ -473,20 +485,26 @@ export async function getVideoStatus(identifier: string, ctx?: CallContext): Pro
     };
   };
 
-  const primaryPath = `/v1/videos/${encodeURIComponent(identifier)}`;
-  try {
-    const data = await requestJson<AgnesJson>('GET', primaryPath, undefined, ctx?.apiKey, 120000, ctx?.baseUrl);
-    return parseResult(data);
-  } catch (e) {
-    // 404 说明这个端点不认这个 id,fallback 到 /agnesapi
-    const err = e as Error & { statusCode?: number };
-    if (err?.statusCode !== 404) throw e;
-  }
+  const viaLegacy = () =>
+    requestJson<AgnesJson>('GET', `/v1/videos/${encodeURIComponent(identifier)}`, undefined, ctx?.apiKey, 120000, ctx?.baseUrl);
+  const viaAgnesApi = () => {
+    const q = new URLSearchParams({ video_id: identifier, model_name: ctx?.videoModel || DEFAULT_VIDEO_MODEL });
+    return requestJson<AgnesJson>('GET', `/agnesapi?${q.toString()}`, undefined, ctx?.apiKey, 120000, ctx?.baseUrl);
+  };
 
-  // Fallback: /agnesapi?video_id=xxx
-  const q = new URLSearchParams({ video_id: identifier, model_name: ctx?.videoModel || DEFAULT_VIDEO_MODEL });
-  const data = await requestJson<AgnesJson>('GET', `/agnesapi?${q.toString()}`, undefined, ctx?.apiKey, 120000, ctx?.baseUrl);
-  return parseResult(data);
+  const isVideoId = identifier.startsWith('video_');
+  const primary = isVideoId ? viaAgnesApi : viaLegacy;
+  const fallback = isVideoId ? viaLegacy : viaAgnesApi;
+
+  try {
+    return parseResult(await primary());
+  } catch (e) {
+    const err = e as Error & { statusCode?: number };
+    // 404(端点不认此 id) / 400(task_not_exist 等)→ 换备用端点重试;
+    // 401 鉴权失败 / 5xx 服务端错误 / 网络错误换路无意义,直接抛
+    if (err?.statusCode !== 404 && err?.statusCode !== 400) throw e;
+  }
+  return parseResult(await fallback());
 }
 
 // ---------- 导出模型常量(给 UI 提示用) ----------
