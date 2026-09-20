@@ -14,8 +14,11 @@
 
 const BASE_URL = process.env.AGNES_BASE_URL || 'https://apihub.agnes-ai.com';
 // 默认模型名(可被调用方覆盖:settings 面板自定义模型 or body 参数)
-const DEFAULT_TEXT_MODEL = 'agnes-2.0-flash';
-const DEFAULT_IMAGE_MODEL = 'agnes-image-2.1-flash';
+// 2026-09-21 切新一代(官方定价页确认当前均免费 + 实测调通):
+//   文本 3.0-flash(新世代,推理更轻) / 图像 2.5-flash(官方称全面超越 2.1)
+//   视频仍用 v2.0(免费)—— 2.5 系列是全新参数体系(mode/seconds/size),需专项适配
+const DEFAULT_TEXT_MODEL = 'agnes-3.0-flash';
+const DEFAULT_IMAGE_MODEL = 'agnes-image-2.5-flash';
 const DEFAULT_VIDEO_MODEL = 'agnes-video-v2.0';
 
 // API key 解析:优先用客户端通过 X-Agnes-Key 请求头传来的 key,其次环境变量

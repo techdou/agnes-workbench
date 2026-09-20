@@ -125,7 +125,7 @@
 
 前往 [platform.agnes-ai.com](https://platform.agnes-ai.com) → 注册 → API Keys → Create new secret key
 
-> Agnes 目前全模态 API **无限期免费开放**,无需绑卡。
+> 免费额度(2026-09 核实):文本 `agnes-2.5-flash` / `agnes-3.0-flash`、图像 `agnes-image-*-flash` 全档、视频 `agnes-video-v2.0` 当前促销免费;文本 `2.5-pro` 系列与视频 `agnes-video-2.5`(按秒计费)为付费模型,需开通 Token Plan。免费档有 RPM 限速(报 `rate_limit_exceeded` 等约 1 分钟即恢复)。定价以[官方 pricing 页](https://wiki.agnes-ai.com/en/docs/pricing.md)为准。
 
 ### 2. 配置环境变量
 
@@ -335,6 +335,8 @@ multi-user 分支需要额外的环境变量(`DATABASE_URL` / `AUTH_SECRET` / `E
 - `num_frames` 必须 8n+1(81/121/241/441)
 - 视频宽高必须 8 的倍数
 - 多图视频 ≥ 2 张图自动切 `keyframes` 模式
+- **视频 2.5 系列(`agnes-video-2.5` / `2.5-flash`)暂不支持** — 其参数体系与 v2.0 完全不兼容(`mode` 必填 / `seconds` 替代帧数 / 禁 `width`/`height`/`num_frames`),在设置面板手选会报 400;默认视频模型保持 `agnes-video-v2.0`
+- 免费促销价可能随时调整(如 `agnes-video-2.5-flash` 为限时免费且队列常满),以官方定价页为准
 
 ## 🧪 测试
 

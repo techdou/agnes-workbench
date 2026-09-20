@@ -38,8 +38,9 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
   baseUrl: '',
-  textModel: 'agnes-2.0-flash',
-  imageModel: 'agnes-image-2.1-flash',
+  // 模型默认值与 lib/agnes.ts 保持同步(2026-09-21 升级新一代,均实测免费可调)
+  textModel: 'agnes-3.0-flash',
+  imageModel: 'agnes-image-2.5-flash',
   videoModel: 'agnes-video-v2.0',
   defaultImageSize: '1024x768',
   defaultVideoFrames: 121,

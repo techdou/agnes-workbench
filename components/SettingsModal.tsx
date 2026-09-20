@@ -3,7 +3,7 @@
 // 设置弹窗 —— API / 模型 / 生成参数 / 外观 / 语言 五个 tab
 // 毛玻璃背景 + 左侧 tab 栏,样式沿用 Phosphor 设计系统
 import { useState, useEffect } from 'react';
-import { useSettings, type Language, type Theme } from '@/lib/settings';
+import { useSettings, DEFAULT_SETTINGS, type Language, type Theme } from '@/lib/settings';
 import { useTranslation } from '@/lib/i18n';
 
 interface SettingsModalProps {
@@ -247,7 +247,14 @@ function ModelsTab({ settings, update, t }: TabProps) {
     }
   }
 
-  const defaults = { textModel: 'agnes-2.0-flash', imageModel: 'agnes-image-2.1-flash', videoModel: 'agnes-video-v2.0' };
+  // 默认值取自 DEFAULT_SETTINGS,但只挑三个模型字段:
+  // 下方"恢复默认"按钮 update(defaults) 会整包写入,带全量 DEFAULT_SETTINGS
+  // 会连带清空用户已存的 apiKey/baseUrl 并重置语言、主题(交叉 review 发现的回归)
+  const defaults = {
+    textModel: DEFAULT_SETTINGS.textModel,
+    imageModel: DEFAULT_SETTINGS.imageModel,
+    videoModel: DEFAULT_SETTINGS.videoModel,
+  };
 
   return (
     <div>
