@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { extractVideoUrl, extractImageUrls, getVideoStatus } from '../agnes';
+import { extractVideoUrl, extractImageUrls, getVideoStatus, createTextToVideo, createImageToVideo, createMultiImageVideo } from '../agnes';
 
 // extractVideoUrl 的回归测试
 // 锁死 BugFix:Agnes 在 /v1/videos/{id} 路径完成态把 URL 藏在 metadata.url,
@@ -209,7 +209,8 @@ describe('getVideoStatus 端点路由', () => {
     const r = await getVideoStatus(VID);
     expect(urls[0]).toContain('/agnesapi?');
     expect(urls[0]).toContain(`video_id=${encodeURIComponent(VID)}`);
-    expect(urls[0]).toContain('model_name=agnes-video-v2.0');
+    // [2026-10-22] 默认视频模型已迁移 agnes-video-2.5-flash,model_name 跟随默认值
+    expect(urls[0]).toContain('model_name=agnes-video-2.5-flash');
     expect(urls).toHaveLength(1);
     expect(r.status).toBe('completed');
     expect(r.url).toBe(DONE_BODY.url);
@@ -255,5 +256,92 @@ describe('getVideoStatus 端点路由', () => {
     const r = await getVideoStatus(VID);
     expect(r.status).toBe('inference');
     expect(r.progress).toBe(42);
+  });
+});
+
+// [2026-10-22] 视频 2.5 系列新 schema 的 payload 构造测试
+// 锁死模型族分支:agnes-video-2.5* → mode/seconds/size/aspect_ratio;其余 → v2.0 旧 schema
+describe('createVideoTask 模型族分支(2.5 新 schema)', () => {
+  const CREATED = { id: 'task_x', task_id: 'task_x', video_id: 'video_y', status: 'queued' };
+
+  // 捕获 POST /v1/videos 的请求 body
+  function mockCreateFetch() {
+    const bodies: Record<string, unknown>[] = [];
+    const fn = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(init?.body ? JSON.parse(String(init.body)) : {});
+      return jsonResp(CREATED);
+    });
+    vi.stubGlobal('fetch', fn);
+    return { bodies };
+  }
+
+  // 纯 ASCII prompt 跳过自动翻译(单次 fetch = create 本身)
+  const P = 'a red circle bouncing';
+
+  it('文生视频(默认 2.5-flash)→ mode:text + seconds/size/aspect_ratio,无旧字段', async () => {
+    const { bodies } = mockCreateFetch();
+    await createTextToVideo(P);
+    const p = bodies[0];
+    expect(p.model).toBe('agnes-video-2.5-flash');
+    expect(p.mode).toBe('text');
+    expect(p.seconds).toBe('5');
+    expect(p.size).toBe('720P');
+    expect(p.aspect_ratio).toBe('16:9');
+    expect(p).not.toHaveProperty('num_frames');
+    expect(p).not.toHaveProperty('width');
+    expect(p).not.toHaveProperty('frame_rate');
+    expect(p).not.toHaveProperty('negative_prompt');
+  });
+
+  it('图生视频(单图)→ mode:keyframe + first_frame(保持首帧驱动语义)', async () => {
+    const { bodies } = mockCreateFetch();
+    await createImageToVideo(P, 'https://example.com/a.png', { seconds: '8', aspectRatio: '9:16', seed: 42 });
+    const p = bodies[0];
+    expect(p.mode).toBe('keyframe');
+    expect(p.first_frame).toBe('https://example.com/a.png');
+    expect(p.seconds).toBe('8');
+    expect(p.aspect_ratio).toBe('9:16');
+    expect(p.seed).toBe(42);
+    expect(p).not.toHaveProperty('images');
+    expect(p).not.toHaveProperty('last_frame');
+  });
+
+  it('多图 keyframes(2 图)→ first_frame + last_frame', async () => {
+    const { bodies } = mockCreateFetch();
+    await createMultiImageVideo(P, ['https://example.com/a.png', 'https://example.com/b.png'], 'keyframes');
+    const p = bodies[0];
+    expect(p.mode).toBe('keyframe');
+    expect(p.first_frame).toBe('https://example.com/a.png');
+    expect(p.last_frame).toBe('https://example.com/b.png');
+  });
+
+  it('多图 ti2vid(融合)→ mode:reference + images 数组', async () => {
+    const { bodies } = mockCreateFetch();
+    await createMultiImageVideo(P, ['https://example.com/a.png', 'https://example.com/b.png', 'https://example.com/c.png'], 'ti2vid');
+    const p = bodies[0];
+    expect(p.mode).toBe('reference');
+    expect(p.images).toEqual(['https://example.com/a.png', 'https://example.com/b.png', 'https://example.com/c.png']);
+    expect(p).not.toHaveProperty('extra_body');
+  });
+
+  it('自定义模型 agnes-video-v2.0 → 保留旧 schema(num_frames/width/frame_rate)', async () => {
+    const { bodies } = mockCreateFetch();
+    await createTextToVideo(P, { numFrames: 121, frameRate: 24, width: 1152, height: 768, negativePrompt: 'blurry' }, { videoModel: 'agnes-video-v2.0' });
+    const p = bodies[0];
+    expect(p.model).toBe('agnes-video-v2.0');
+    expect(p.num_frames).toBe(121);
+    expect(p.frame_rate).toBe(24);
+    expect(p.width).toBe(1152);
+    expect(p.height).toBe(768);
+    expect(p.negative_prompt).toBe('blurry');
+    expect(p).not.toHaveProperty('mode');
+    expect(p).not.toHaveProperty('seconds');
+  });
+
+  it('2.5 系列 seconds 越界(13)在前端校验即抛,不发请求', async () => {
+    const fn = vi.fn();
+    vi.stubGlobal('fetch', fn);
+    await expect(createTextToVideo(P, { seconds: '13' })).rejects.toThrow('seconds');
+    expect(fn).not.toHaveBeenCalled();
   });
 });

@@ -14,12 +14,11 @@
 
 const BASE_URL = process.env.AGNES_BASE_URL || 'https://apihub.agnes-ai.com';
 // 默认模型名(可被调用方覆盖:settings 面板自定义模型 or body 参数)
-// 2026-09-21 切新一代(官方定价页确认当前均免费 + 实测调通):
-//   文本 3.0-flash(新世代,推理更轻) / 图像 2.5-flash(官方称全面超越 2.1)
-//   视频仍用 v2.0(免费)—— 2.5 系列是全新参数体系(mode/seconds/size),需专项适配
+// [2026-10-22] 视频迁移:agnes-video-v2.0 已从 /v1/models 下线(实测 get_channel_failed),
+// 免费档仅剩 agnes-video-2.5-flash(限时免费,720P,新参数体系)。
 const DEFAULT_TEXT_MODEL = 'agnes-3.0-flash';
 const DEFAULT_IMAGE_MODEL = 'agnes-image-2.5-flash';
-const DEFAULT_VIDEO_MODEL = 'agnes-video-v2.0';
+const DEFAULT_VIDEO_MODEL = 'agnes-video-2.5-flash';
 
 // API key 解析:优先用客户端通过 X-Agnes-Key 请求头传来的 key,其次环境变量
 // [C2] 不再用模块级变量(并发请求会串 key),改成函数参数透传
@@ -272,12 +271,27 @@ export interface VideoCreateResult {
   raw: unknown;
 }
 
-function validateVideoArgs(opts: {
+function validateVideoArgs(model: string, opts: {
   numFrames?: number;
   frameRate?: number;
   width?: number;
   height?: number;
+  seconds?: string;
+  aspectRatio?: string;
 }) {
+  if (model.startsWith('agnes-video-2.5')) {
+    // 2.5 系列:seconds "4"-"12" 字符串 + aspect_ratio 枚举,无帧数/宽高约束
+    const secs = Number(opts.seconds ?? '5');
+    if (!Number.isInteger(secs) || secs < 4 || secs > 12) {
+      throw new Error(`seconds 必须是 "4"-"12" 的整数字符串,当前 ${opts.seconds}`);
+    }
+    const AR = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
+    if (opts.aspectRatio && !AR.includes(opts.aspectRatio)) {
+      throw new Error(`aspect_ratio 仅支持 ${AR.join('/')},当前 ${opts.aspectRatio}`);
+    }
+    return;
+  }
+  // v2.0 旧 schema 校验(自定义网关兼容路径)
   const { numFrames, frameRate, width, height } = opts;
   if (numFrames != null) {
     if (numFrames > 441 || (numFrames - 1) % 8 !== 0) {
@@ -309,48 +323,89 @@ function pickVideoId(data: AgnesJson): { id?: string; kind: 'video_id' | 'task_i
 }
 
 export interface VideoOptions {
+  // v2.0 旧 schema 字段(agnes-video-v2.0 已下线,保留给自定义网关/兼容模型)
   width?: number;
   height?: number;
   numFrames?: number;
   frameRate?: number;
-  seed?: number;
   negativePrompt?: string;
+  // 2.5 系列字段(seconds 字符串 "4"-"12";aspect_ratio 枚举;flash 固定 720P 由客户端写死)
+  seconds?: string;
+  aspectRatio?: string;
+  seed?: number;
 }
 
 // ---------- [L2] 视频创建公共逻辑(三个 create* 合并) ----------
-// 差异只在 payload 构造,后面的翻译+请求+解析完全一样
+// [2026-10-22] 按模型前缀分支:agnes-video-2.5* 走新 schema,其余走 v2.0 旧 schema。
+// shape 描述生成形态(text/单图首帧/多图),与模型无关;schema 映射集中在这里。
+
+type VideoShape =
+  | { kind: 'text' }
+  | { kind: 'image'; url: string }
+  | { kind: 'multi'; urls: string[]; mode: 'keyframes' | 'ti2vid' };
 
 /**
  * 内部:构造 payload → 发请求 → 解析 id,三个 create* 共用
- * buildPayload 负责把 prompt + 模式相关的额外字段塞进 payload
  */
 async function createVideoTask(
   prompt: string,
   opts: VideoOptions,
-  buildPayload: (englishPrompt: string) => Record<string, unknown>,
+  shape: VideoShape,
   ctx?: CallContext
 ): Promise<VideoCreateResult> {
-  validateVideoArgs(opts);
+  const model = ctx?.videoModel || DEFAULT_VIDEO_MODEL;
+  validateVideoArgs(model, opts);
   const englishPrompt = await translatePromptToEnglish(prompt, ctx);
 
-  const payload = buildPayload(englishPrompt);
-  // 通用可选参数
-  for (const [k, v] of Object.entries({
-    width: opts.width,
-    height: opts.height,
-    num_frames: opts.numFrames,
-    frame_rate: opts.frameRate,
-    seed: opts.seed,
-    negative_prompt: opts.negativePrompt,
-  })) {
-    if (v != null) payload[k] = v;
+  let payload: Record<string, unknown>;
+  if (model.startsWith('agnes-video-2.5')) {
+    // 2.5 新 schema:mode 必填(text/keyframe/reference);seconds/size/aspect_ratio;
+    // 禁 width/height/fps/num_frames/negative_prompt(发即 400 forbidden field)。
+    // 形态映射(保持 v2.0 语义):文生→text;单图→keyframe+first_frame(首帧驱动);
+    // keyframes(2图)→keyframe+first/last;ti2vid(多图融合)→reference+images(flash ≤5 张,超限 API 报错透传)
+    payload = {
+      model,
+      prompt: englishPrompt,
+      mode: shape.kind === 'text' ? 'text'
+        : shape.kind === 'image' ? 'keyframe'
+        : shape.mode === 'keyframes' ? 'keyframe' : 'reference',
+      seconds: opts.seconds ?? '5',
+      size: '720P',
+      aspect_ratio: opts.aspectRatio ?? '16:9',
+    };
+    if (shape.kind === 'image') {
+      payload.first_frame = shape.url;
+    } else if (shape.kind === 'multi') {
+      if (shape.mode === 'keyframes') {
+        if (shape.urls[0]) payload.first_frame = shape.urls[0];
+        if (shape.urls[1]) payload.last_frame = shape.urls[1];
+      } else {
+        payload.images = shape.urls;
+      }
+    }
+    if (opts.seed != null) payload.seed = opts.seed;
+  } else {
+    // v2.0 旧 schema(官方已下线,保留给自定义 Agnes 兼容网关)
+    payload = shape.kind === 'text'
+      ? { model, prompt: englishPrompt }
+      : shape.kind === 'image'
+        ? { model, prompt: englishPrompt, image: shape.url }
+        : { model, prompt: englishPrompt, extra_body: { image: shape.urls, mode: shape.mode } };
+    for (const [k, v] of Object.entries({
+      width: opts.width,
+      height: opts.height,
+      num_frames: opts.numFrames,
+      frame_rate: opts.frameRate,
+      seed: opts.seed,
+      negative_prompt: opts.negativePrompt,
+    })) {
+      if (v != null) payload[k] = v;
+    }
   }
 
   const data = await requestJson<AgnesJson>('POST', '/v1/videos', payload, ctx?.apiKey, 120000, ctx?.baseUrl);
   const { id, kind } = pickVideoId(data);
   // [BugFix] 创建响应里必须有任务 id,否则后续状态查询无的放矢。
-  // 之前 pickVideoId 找不到 id 静默返回 { kind: 'task_id' }(无 id),createVideoTask
-  // 照样返回 status='queued' 的空壳,下游 pollVideo 查一个不存在的 id 直到超时。
   if (!id) {
     throw new Error(`视频创建响应未包含任务 id,原始响应: ${JSON.stringify(data).slice(0, 500)}`);
   }
@@ -369,26 +424,17 @@ export function createTextToVideo(
   opts: VideoOptions = {},
   ctx?: CallContext
 ): Promise<VideoCreateResult> {
-  const model = ctx?.videoModel || DEFAULT_VIDEO_MODEL;
-  return createVideoTask(prompt, opts, (englishPrompt) => ({
-    model,
-    prompt: englishPrompt,
-  }), ctx);
+  return createVideoTask(prompt, opts, { kind: 'text' }, ctx);
 }
 
-// 图生视频:创建任务(单张参考图)
+// 图生视频:创建任务(单张参考图,首帧驱动语义)
 export function createImageToVideo(
   prompt: string,
   imageUrl: string,
   opts: VideoOptions = {},
   ctx?: CallContext
 ): Promise<VideoCreateResult> {
-  const model = ctx?.videoModel || DEFAULT_VIDEO_MODEL;
-  return createVideoTask(prompt, opts, (englishPrompt) => ({
-    model,
-    prompt: englishPrompt,
-    image: imageUrl,
-  }), ctx);
+  return createVideoTask(prompt, opts, { kind: 'image', url: imageUrl }, ctx);
 }
 
 // 多图视频 / 关键帧动画:创建任务
@@ -399,15 +445,7 @@ export function createMultiImageVideo(
   opts: VideoOptions = {},
   ctx?: CallContext
 ): Promise<VideoCreateResult> {
-  const model = ctx?.videoModel || DEFAULT_VIDEO_MODEL;
-  return createVideoTask(prompt, opts, (englishPrompt) => ({
-    model,
-    prompt: englishPrompt,
-    extra_body: {
-      image: imageUrls,
-      mode,
-    },
-  }), ctx);
+  return createVideoTask(prompt, opts, { kind: 'multi', urls: imageUrls, mode }, ctx);
 }
 
 // ---------- 视频状态查询 ----------

@@ -63,14 +63,17 @@ export interface ImageToImageData extends BaseNodeData {
 // data 字段完全相同,合并为一个 interface
 export interface VideoNodeData extends BaseNodeData {
   prompt: string;
+  // [2026-10-22] 2.5 schema 参数(seconds "4"-"12" 字符串 + aspect_ratio 六档)
+  seconds: string;
+  aspectRatio: string;
+  // v2.0 旧字段(存量项目文件里存在,读取容错;新建节点不再写入)
   width?: number;
   height?: number;
-  numFrames: number;
-  frameRate: number;
+  numFrames?: number;
+  frameRate?: number;
+  negativePrompt?: string;
   // [F4] 复现支持:相同 seed + 相同 prompt 可复现同一结果(留空随机)
   seed?: number;
-  // [F4] 负面提示词:不希望出现的内容(上游 API 原生支持)
-  negativePrompt?: string;
   resultUrl?: string;
   cachedUrl?: string;
   progress?: number;

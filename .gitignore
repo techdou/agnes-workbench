@@ -65,6 +65,8 @@ next-env.d.ts
 # ---------- AI 编码助手 / IDE 配置(个人开发环境) ----------
 # 这些是开发工具的个人配置,不属于项目源码,每人不同,入库只会冲突
 .zcode/
+.v2c/
+.video_agent/
 .vscode/
 .idea/
 .cursor/

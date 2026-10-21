@@ -6,7 +6,7 @@
 [![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org)
 [![React Flow](https://img.shields.io/badge/@xyflow/react-12-blue)](https://reactflow.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)](https://www.typescriptlang.org/)
-[![Vitest](https://img.shields.io/badge/Tests-92%20passed-brightgreen)](lib/__tests__/)
+[![Vitest](https://img.shields.io/badge/Tests-98%20passed-brightgreen)](lib/__tests__/)
 [![CI](https://github.com/techdou/agnes-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/techdou/agnes-workbench/actions/workflows/ci.yml)
 
 通过拖拽节点、连线编排,一句话驱动 Agnes 的文本、图片、视频全模态生成能力。支持项目管理、工作流导入导出、多图参考融合、结构化 prompt 扩写(英文/中文输出可选)、★ 全局画廊收藏、移动端触屏适配、撤销/重做、中英双语。
@@ -106,7 +106,7 @@
 ### 其他
 
 - **批量生图** — 文生图/图生图节点可选 ×1/×2/×4 张并发生成,结果网格点选设为主图,全部自动进画廊
-- **seed 复现** — 视频节点高级参数支持 seed + 负面提示词(相同 seed 复现同一结果)
+- **seed 复现** — 视频节点高级参数支持 seed(相同 seed 复现同一结果)
 - **视频断点恢复** — 刷新/重开页面后已有任务自动续接轮询,不重复创建(RPM 1/分钟下不浪费配额)
 - **Run All 并行调度** — 分层拓扑,同层无依赖节点并发(图片上限 3),视频节点统一 65s 闸门限流并在节点上显示 ⏳ 倒计时
 - **子图模板** — 框选节点 → 批量条 ◈ 存为模板 → `/` 命令面板"我的模板"一键插入(id 自动重映射)
@@ -197,7 +197,7 @@ npm run dev
 | i18n | 自建轻量方案 | 中英双语,零依赖 |
 | 字体 | Fraunces + JetBrains Mono | 衬线 + 等宽,本地化 |
 | API | Agnes AI | OpenAI 兼容协议 |
-| 测试 | Vitest | 92 个单测(8 个测试文件) |
+| 测试 | Vitest | 98 个单测(8 个测试文件) |
 
 **零 Python 依赖,全 TypeScript。**
 
@@ -272,7 +272,7 @@ agnes-workbench/
 |-----|------|
 | **API** | API Key(覆盖 .env)、Base URL、连接测试(分 ok/partial/fail 三档) |
 | **模型** | 拉取 Agnes 最新模型列表、自定义文本/图片/视频模型名、开发者文档链接 |
-| **生成参数** | 默认图片尺寸、视频帧数/帧率、自动翻译开关 |
+| **生成参数** | 默认图片尺寸、视频时长/画幅、自动翻译开关 |
 | **外观** | 主题(暗/亮)、节点动画 |
 | **语言** | 中文 / English |
 
@@ -331,17 +331,14 @@ multi-user 分支需要额外的环境变量(`DATABASE_URL` / `AUTH_SECRET` / `E
 
 ## ⚠️ 限制
 
-- 视频免费 RPM ≈ 1 次/分钟,单次 30-60 秒
-- `num_frames` 必须 8n+1(81/121/241/441)
-- 视频宽高必须 8 的倍数
-- 多图视频 ≥ 2 张图自动切 `keyframes` 模式
-- **视频 2.5 系列(`agnes-video-2.5` / `2.5-flash`)暂不支持** — 其参数体系与 v2.0 完全不兼容(`mode` 必填 / `seconds` 替代帧数 / 禁 `width`/`height`/`num_frames`),在设置面板手选会报 400;默认视频模型保持 `agnes-video-v2.0`
-- 免费促销价可能随时调整(如 `agnes-video-2.5-flash` 为限时免费且队列常满),以官方定价页为准
+- 视频免费 RPM ≈ 1 次/分钟;当前免费档为 `agnes-video-2.5-flash`(限时,720P),**促销期上游队列常满**(`video_queue_full`,稍后重试)——`agnes-video-v2.0` 已于 2026-10 下线
+- 视频参数为 2.5 体系:时长 4-12 秒 + 画幅(21:9/16:9/4:3/1:1/3:4/9:16,16:9 实际输出 1280x704);单图=首帧驱动,2 图=首尾关键帧,多图=参考融合(flash ≤5 张)
+- 免费促销价可能随时调整,以[官方定价页](https://wiki.agnes-ai.com/en/docs/pricing.md)为准
 
 ## 🧪 测试
 
 ```bash
-npm test          # 跑全部 92 个单测
+npm test          # 跑全部 98 个单测
 npm run lint      # ESLint(0 error)
 npx tsc --noEmit  # 类型检查(0 error)
 ```

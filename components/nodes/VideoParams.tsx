@@ -1,168 +1,91 @@
 'use client';
 
-// 视频节点通用参数区(双主题 + 宽高/seed/负面词可调)
-// [F4] seed + negativePrompt:上游 API 原生支持(agnes.VideoOptions),
-// 此前无 UI 入口。调参迭代时"其他不变只改一个词"靠固定 seed 复现。
+// 视频节点通用参数区(双主题)
+// [2026-10-22] 迁移 2.5 schema:seconds(4-12)/aspect_ratio 替代帧数/帧率/宽高;
+// 负面提示词控件移除(2.5 系列不支持 negative_prompt,发送会 400 forbidden field)。
+// seed 保留(2.5 原生支持,固定 seed 复现结果)。
 import { useState } from 'react';
 import { NodeLabel, selectClass, selectStyle } from './NodeShell';
 import { useTranslation } from '@/lib/i18n';
 
 interface VideoParamsProps {
-  numFrames: number;
-  frameRate: number;
-  width?: number;
-  height?: number;
+  seconds: string;
+  aspectRatio: string;
   seed?: number;
-  negativePrompt?: string;
   onChange: (patch: {
-    numFrames?: number;
-    frameRate?: number;
-    width?: number;
-    height?: number;
+    seconds?: string;
+    aspectRatio?: string;
     seed?: number;
-    negativePrompt?: string;
   }) => void;
 }
 
-const FRAME_OPTIONS = [81, 121, 161, 241, 441];
-const FPS_OPTIONS = [24, 30];
+// 2.5 系列 API 约束:seconds "4"-"12" 字符串;aspect_ratio 六档(flash 固定 720P,16:9 实际输出 1280x704)
+const SECOND_OPTIONS = ['4', '5', '6', '8', '10', '12'];
+const AR_OPTIONS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
 
-// 常用分辨率预设(宽高都是 8 的倍数);nameKey 走 i18n
-const RES_PRESETS: { nameKey: string; w: number; h: number }[] = [
-  { nameKey: 'vp.default', w: 1152, h: 768 },
-  { nameKey: 'vp.portrait', w: 720, h: 1280 },
-  { nameKey: 'vp.landscape', w: 1280, h: 720 },
-  { nameKey: 'vp.square', w: 1024, h: 1024 },
-];
-
-export function VideoParams({ numFrames, frameRate, width, height, seed, negativePrompt, onChange }: VideoParamsProps) {
+export function VideoParams({ seconds, aspectRatio, seed, onChange }: VideoParamsProps) {
   const t = useTranslation();
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const curPreset = RES_PRESETS.find((p) => p.w === width && p.h === height);
 
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <NodeLabel>{t('vp.frames')}</NodeLabel>
+          <NodeLabel>{t('vp.seconds')}</NodeLabel>
           <select
-            value={numFrames}
-            onChange={(e) => onChange({ numFrames: Number(e.target.value) })}
+            value={seconds}
+            onChange={(e) => onChange({ seconds: e.target.value })}
             className={selectClass}
             style={selectStyle}
           >
-            {FRAME_OPTIONS.map((f) => (
-              <option key={f} value={f}>
-                {f}f · {(f / frameRate).toFixed(1)}s
+            {SECOND_OPTIONS.map((s) => (
+              <option key={s} value={s}>
+                {s}s
               </option>
             ))}
           </select>
         </div>
         <div>
-          <NodeLabel>{t('vp.fps')}</NodeLabel>
+          <NodeLabel>{t('vp.aspectRatio')}</NodeLabel>
           <select
-            value={frameRate}
-            onChange={(e) => onChange({ frameRate: Number(e.target.value) })}
+            value={aspectRatio}
+            onChange={(e) => onChange({ aspectRatio: e.target.value })}
             className={selectClass}
             style={selectStyle}
           >
-            {FPS_OPTIONS.map((f) => (
-              <option key={f} value={f}>
-                {f} fps
+            {AR_OPTIONS.map((ar) => (
+              <option key={ar} value={ar}>
+                {ar}
               </option>
             ))}
           </select>
         </div>
       </div>
 
-      {/* [M12+F4] 高级参数(分辨率/seed/负面词):折叠式,默认收起省空间 */}
+      {/* 高级参数(seed):折叠式,默认收起省空间 */}
       <button
         onClick={() => setShowAdvanced(!showAdvanced)}
         className="font-mono text-[9px] tracking-wider transition-colors"
         style={{ color: 'var(--c-text-faint)' }}
       >
-        {showAdvanced ? '▾' : '▸'} {t('vp.advanced')}{' '}
-        {curPreset ? `(${t(curPreset.nameKey)} ${curPreset.w}×${curPreset.h})` : width ? `(${width}×${height})` : ''}
+        {showAdvanced ? '▾' : '▸'} {t('vp.advanced')}
         {seed != null ? ` · seed ${seed}` : ''}
       </button>
       {showAdvanced && (
-        <>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <NodeLabel>{t('vp.width')}</NodeLabel>
-              <input
-                type="number"
-                step={8}
-                value={width ?? ''}
-                placeholder="1152"
-                onChange={(e) => {
-                  const v = e.target.value;
-                  onChange({ width: v ? Number(v) : undefined });
-                }}
-                className={selectClass}
-                style={selectStyle}
-              />
-            </div>
-            <div>
-              <NodeLabel>{t('vp.height')}</NodeLabel>
-              <input
-                type="number"
-                step={8}
-                value={height ?? ''}
-                placeholder="768"
-                onChange={(e) => {
-                  const v = e.target.value;
-                  onChange({ height: v ? Number(v) : undefined });
-                }}
-                className={selectClass}
-                style={selectStyle}
-              />
-            </div>
-            <div className="col-span-2 flex flex-wrap gap-1">
-              {RES_PRESETS.map((p) => (
-                <button
-                  key={p.nameKey}
-                  onClick={() => onChange({ width: p.w, height: p.h })}
-                  className="rounded border px-1.5 py-0.5 font-mono text-[9px] transition-colors"
-                  style={{
-                    borderColor: curPreset?.nameKey === p.nameKey ? 'var(--c-amber)' : 'var(--c-line)',
-                    color: curPreset?.nameKey === p.nameKey ? 'var(--c-amber)' : 'var(--c-text-faint)',
-                    background: 'var(--c-void)',
-                  }}
-                >
-                  {t(p.nameKey)} {p.w}×{p.h}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <NodeLabel>{t('vp.seed')}</NodeLabel>
-            <input
-              type="number"
-              value={seed ?? ''}
-              placeholder={t('vp.seedPh')}
-              onChange={(e) => {
-                const v = e.target.value;
-                onChange({ seed: v === '' ? undefined : Number(v) });
-              }}
-              className={selectClass}
-              style={selectStyle}
-            />
-          </div>
-          <div>
-            <NodeLabel>{t('vp.negative')}</NodeLabel>
-            <textarea
-              value={negativePrompt ?? ''}
-              placeholder={t('vp.negativePh')}
-              rows={2}
-              onChange={(e) => {
-                onChange({ negativePrompt: e.target.value || undefined });
-              }}
-              className="w-full resize-none rounded border px-2.5 py-1.5 text-[12px] leading-relaxed transition-colors focus:outline-none"
-              style={selectStyle}
-            />
-          </div>
-        </>
+        <div>
+          <NodeLabel>{t('vp.seed')}</NodeLabel>
+          <input
+            type="number"
+            value={seed ?? ''}
+            placeholder={t('vp.seedPh')}
+            onChange={(e) => {
+              const v = e.target.value;
+              onChange({ seed: v === '' ? undefined : Number(v) });
+            }}
+            className={selectClass}
+            style={selectStyle}
+          />
+        </div>
       )}
     </div>
   );

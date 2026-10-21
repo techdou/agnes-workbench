@@ -17,13 +17,15 @@ export async function POST(req: NextRequest) {
     const {
       mode, prompt, imageUrl, imageUrls,
       width, height, numFrames, frameRate, seed, negativePrompt,
+      seconds, aspectRatio,
       videoModel, baseUrl, autoTranslate,
     } = body;
 
     if (!prompt) return NextResponse.json({ error: 'prompt 必填' }, { status: 400 });
 
     const ctx: CallContext = { apiKey, videoModel, baseUrl, autoTranslate };
-    const opts = { width, height, numFrames, frameRate, seed, negativePrompt };
+    // seconds/aspectRatio:2.5 系列字段;其余 v2.0 字段保留(自定义网关兼容,按模型前缀在 lib/agnes.ts 分支)
+    const opts = { width, height, numFrames, frameRate, seed, negativePrompt, seconds, aspectRatio };
     let result;
 
     if (mode === 'text') {

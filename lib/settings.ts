@@ -23,10 +23,10 @@ export interface AppSettings {
   videoModel: string;
   // 生成默认值
   defaultImageSize: string;
-  defaultVideoFrames: number;
-  defaultVideoFps: number;
-  defaultVideoWidth?: number;
-  defaultVideoHeight?: number;
+  // [2026-10-22] 视频迁移 2.5 schema:帧数/帧率/宽高 → 秒数/宽高比
+  // (旧字段 defaultVideoFrames/Fps/Width/Height 在存量 IndexedDB 里存在但不再读取)
+  defaultVideoSeconds: string;
+  defaultVideoAspectRatio: string;
   autoTranslate: boolean;
   // 外观
   theme: Theme;
@@ -43,10 +43,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   imageModel: 'agnes-image-2.5-flash',
   videoModel: 'agnes-video-v2.0',
   defaultImageSize: '1024x768',
-  defaultVideoFrames: 121,
-  defaultVideoFps: 24,
-  defaultVideoWidth: undefined,
-  defaultVideoHeight: undefined,
+  defaultVideoSeconds: '5',
+  defaultVideoAspectRatio: '16:9',
   autoTranslate: true,
   theme: 'dark',
   animations: true,

@@ -216,8 +216,8 @@ function ApiTab({ settings, update, t }: TabProps) {
 }
 
 const SIZES = ['1024x768', '1024x1024', '768x1024', '1280x768', '720x1280'];
-const FRAME_OPTIONS = [81, 121, 161, 241, 441];
-const FPS_OPTIONS = [24, 30];
+const VIDEO_SECOND_OPTIONS = ['4', '5', '6', '8', '10', '12'];
+const VIDEO_AR_OPTIONS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
 
 function ModelsTab({ settings, update, t }: TabProps) {
   const [models, setModels] = useState<string[]>([]);
@@ -393,25 +393,25 @@ function GenTab({ settings, update, t }: TabProps) {
       </Field>
 
       <div className="grid grid-cols-2 gap-4">
-        <Field label={t('settings.gen.defaultFrames')}>
+        <Field label={t('settings.gen.defaultSeconds')}>
           <select
-            value={settings.defaultVideoFrames}
-            onChange={(e) => update({ defaultVideoFrames: Number(e.target.value) })}
+            value={settings.defaultVideoSeconds}
+            onChange={(e) => update({ defaultVideoSeconds: e.target.value })}
             className={inputClass}
             style={inputStyle}
           >
-            {FRAME_OPTIONS.map((f) => <option key={f} value={f}>{f}</option>)}
+            {VIDEO_SECOND_OPTIONS.map((s) => <option key={s} value={s}>{s}s</option>)}
           </select>
         </Field>
 
-        <Field label={t('settings.gen.defaultFps')}>
+        <Field label={t('settings.gen.defaultAspectRatio')}>
           <select
-            value={settings.defaultVideoFps}
-            onChange={(e) => update({ defaultVideoFps: Number(e.target.value) })}
+            value={settings.defaultVideoAspectRatio}
+            onChange={(e) => update({ defaultVideoAspectRatio: e.target.value })}
             className={inputClass}
             style={inputStyle}
           >
-            {FPS_OPTIONS.map((f) => <option key={f} value={f}>{f}</option>)}
+            {VIDEO_AR_OPTIONS.map((ar) => <option key={ar} value={ar}>{ar}</option>)}
           </select>
         </Field>
       </div>

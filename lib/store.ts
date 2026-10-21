@@ -1036,9 +1036,10 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
     if (['textToVideo', 'imageToVideo', 'multiImageVideo', 'keyframe'].includes(nodeType || '')) {
       const upstream = collectUpstreamOutputs(nodes, edges, id);
       const d = target.data as {
-        prompt?: string; numFrames?: number; frameRate?: number;
-        width?: number; height?: number;
-        seed?: number; negativePrompt?: string;      // [F4]
+        prompt?: string; numFrames?: number; frameRate?: number;   // v2.0 旧字段(存量项目兼容)
+        width?: number; height?: number; negativePrompt?: string;
+        seconds?: string; aspectRatio?: string;                    // [2026-10-22] 2.5 schema
+        seed?: number;
         videoId?: string; resultUrl?: string;        // [F3] 断点恢复用
         slotWaitSec?: number;                        // [F8] RPM 队列倒计时(瞬态)
       };
@@ -1046,13 +1047,15 @@ async function executeNode(id: string, opts?: { silent?: boolean }): Promise<voi
       const rawPrompt = d.prompt || '';
       const autoText = collectAutoTexts(rawPrompt, nodes, edges, id);
 
+      // [2026-10-22] 2.5 schema 参数(seconds/aspect_ratio/seed);v2.0 旧字段仅存量节点带值才透传(自定义网关用)
       const common = {
-        numFrames: d.numFrames ?? settings.defaultVideoFrames,
-        frameRate: d.frameRate ?? settings.defaultVideoFps,
-        width: d.width ?? settings.defaultVideoWidth,
-        height: d.height ?? settings.defaultVideoHeight,
-        // [F4] seed/负面词透传(留空不传,上游按随机/无处理)
+        seconds: d.seconds ?? settings.defaultVideoSeconds,
+        aspectRatio: d.aspectRatio ?? settings.defaultVideoAspectRatio,
         ...(d.seed != null ? { seed: d.seed } : {}),
+        ...(d.numFrames != null ? { numFrames: d.numFrames } : {}),
+        ...(d.frameRate != null ? { frameRate: d.frameRate } : {}),
+        ...(d.width != null ? { width: d.width } : {}),
+        ...(d.height != null ? { height: d.height } : {}),
         ...(d.negativePrompt ? { negativePrompt: d.negativePrompt } : {}),
       };
 
