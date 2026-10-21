@@ -242,7 +242,7 @@ agnes-workbench/
 │   └── nodes/                        # 节点组件
 │       ├── NodeShell.tsx             #   节点外壳(双主题)
 │       ├── VideoNodeBase.tsx         #   视频节点基类
-│       ├── VideoParams.tsx           #   视频参数(帧数/分辨率/seed/负面词)
+│       ├── VideoParams.tsx           #   视频参数(时长/画幅/seed)
 │       ├── FavoriteButton.tsx        #   结果区 ☆/★ 收藏按钮
 │       ├── ResultGallery.tsx         #   批量生图结果网格(点选主图)
 │       └── ...
@@ -260,7 +260,7 @@ agnes-workbench/
 │   ├── workflow.ts                   # 拓扑排序/分层 + 环检测 + 上游输出收集
 │   ├── workflow-io.ts                # 导入导出 + 分享链接编解码 + 导入校验
 │   ├── templates.ts                  # 工作流模板
-│   └── __tests__/                    # 单元测试(92 个)
+│   └── __tests__/                    # 单元测试(98 个)
 └── public/                           # 静态资源(截图)
 ```
 
