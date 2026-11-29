@@ -41,7 +41,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // 模型默认值与 lib/agnes.ts 保持同步(2026-09-21 升级新一代,均实测免费可调)
   textModel: 'agnes-3.0-flash',
   imageModel: 'agnes-image-2.5-flash',
-  videoModel: 'agnes-video-v2.0',
+  // [BugFix 2026-11-29] videoModel 漏改:10-22 视频迁移只改了 lib/agnes.ts 的 DEFAULT_VIDEO_MODEL,
+  // 这里的 DEFAULT_SETTINGS.videoModel 仍留 v2.0(上游已下线)。store 只在值非空时透传(store.ts:48),
+  // UI 路径恒发 v2.0 → 上游 get_channel_failed;此前 curl 冒烟未带 videoModel,恰好绕开该路径未暴露。
+  videoModel: 'agnes-video-2.5-flash',
   defaultImageSize: '1024x768',
   defaultVideoSeconds: '5',
   defaultVideoAspectRatio: '16:9',
