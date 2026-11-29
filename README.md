@@ -125,7 +125,7 @@
 
 前往 [platform.agnes-ai.com](https://platform.agnes-ai.com) → 注册 → API Keys → Create new secret key
 
-> 免费额度(2026-09 核实):文本 `agnes-2.5-flash` / `agnes-3.0-flash`、图像 `agnes-image-*-flash` 全档、视频 `agnes-video-v2.0` 当前促销免费;文本 `2.5-pro` 系列与视频 `agnes-video-2.5`(按秒计费)为付费模型,需开通 Token Plan。免费档有 RPM 限速(报 `rate_limit_exceeded` 等约 1 分钟即恢复)。定价以[官方 pricing 页](https://wiki.agnes-ai.com/en/docs/pricing.md)为准。
+> 免费额度(2026-11-28 核实):文本 `agnes-3.0-flash`(注意 `agnes-2.5-flash` 将于 2026-11-30 退休)、图像 `agnes-image-*-flash` 全档、视频 `agnes-video-2.5-flash`(限时,720P)当前促销免费;文本 `2.5-pro` 系列与 `agnes-3.0-pro`、视频 `agnes-video-2.5`(按秒计费)为付费模型,需开通 Token Plan。免费档有 RPM 限速(报 `rate_limit_exceeded` 等约 1 分钟即恢复)。定价以[官方 pricing 页](https://wiki.agnes-ai.com/en/docs/pricing.md)为准。
 
 ### 2. 配置环境变量
 
@@ -332,7 +332,7 @@ multi-user 分支需要额外的环境变量(`DATABASE_URL` / `AUTH_SECRET` / `E
 ## ⚠️ 限制
 
 - 视频免费 RPM ≈ 1 次/分钟;当前免费档为 `agnes-video-2.5-flash`(限时,720P),**促销期上游队列常满**(`video_queue_full`,稍后重试)——`agnes-video-v2.0` 已于 2026-10 下线
-- 视频参数为 2.5 体系:时长 4-12 秒 + 画幅(21:9/16:9/4:3/1:1/3:4/9:16,16:9 实际输出 1280x704);单图=首帧驱动,2 图=首尾关键帧,多图=参考融合(flash ≤5 张)
+- 视频参数为 2.5 体系:时长 4-12 秒 + 画幅(21:9/16:9/4:3/1:1/3:4/9:16,16:9 实际输出 1280x704);单图=首帧驱动;**多图视频 ≥2 张实际自动切首尾关键帧(取前两张)**——上游 2.5 schema 支持 reference 多图融合(flash ≤5 张)但 UI 未启用,需要融合时用图生图先合成参考图
 - 免费促销价可能随时调整,以[官方定价页](https://wiki.agnes-ai.com/en/docs/pricing.md)为准
 
 ## 🧪 测试

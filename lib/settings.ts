@@ -108,7 +108,10 @@ export const useSettings = create<SettingsState>((set, get) => ({
     try {
       const saved = (await idbGet(SETTINGS_KEY, settingsStore)) as AppSettings | undefined;
       if (saved) {
-        const merged = { ...DEFAULT_SETTINGS, ...saved };
+        // [BugFix 2026-11-29] merge 后过 migrateLegacyDefaults:存量用户的 IndexedDB 里
+        // 可能存着已下线的 agnes-video-v2.0,merge 会用旧值覆盖新默认值,
+        // 一次性迁移到当前默认(官方上游),自定义网关用户不受影响
+        const merged = migrateLegacyDefaults({ ...DEFAULT_SETTINGS, ...saved });
         set({ settings: merged, loaded: true });
         currentLanguage = merged.language;
         notifyLanguageChange();
@@ -125,6 +128,29 @@ export const useSettings = create<SettingsState>((set, get) => ({
     set({ loaded: true });
   },
 }));
+
+// ---------- 存量设置迁移 ----------
+// [BugFix 2026-11-29] 只改 DEFAULT_SETTINGS 只救新用户:升级前保存过设置的用户,
+// IndexedDB 里 videoModel 存着已下线的 agnes-video-v2.0,merge 用旧值覆盖新默认值,
+// UI 仍会发已下线模型(get_channel_failed)。
+// 迁移条件:仅当 baseUrl 指向官方上游(空/官方域名)时迁 —— 自定义网关用户可能
+// 显式选了 v2.0 且那边模型仍可用,不越权代改。
+// 导出纯函数供测试与未来同类迁移复用。
+const OFFICIAL_BASE_URLS = ['', 'https://apihub.agnes-ai.com', 'https://apihub.agnes-ai.com/v1'];
+
+function normalizeBaseUrl(u: string | undefined): string {
+  return (u ?? '').trim().replace(/\/+$/, '');
+}
+
+export function migrateLegacyDefaults(s: AppSettings): AppSettings {
+  if (
+    s.videoModel === 'agnes-video-v2.0' &&
+    OFFICIAL_BASE_URLS.includes(normalizeBaseUrl(s.baseUrl))
+  ) {
+    return { ...s, videoModel: DEFAULT_SETTINGS.videoModel };
+  }
+  return s;
+}
 
 // 注:服务端 API key 的读取在 route 层(请求头 X-Agnes-Key / env 兜底),
 // 客户端 bundle 读不到 process.env.AGNES_API_KEY(Next 只注入 NEXT_PUBLIC_ 前缀),
